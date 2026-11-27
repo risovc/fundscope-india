@@ -228,6 +228,16 @@
                 <option value="ter">Lowest Expense Ratio (TER)</option>
               </select>
             </div>
+            <div class="field">
+              <label for="scrSearchInput">SEARCH FUND OR CODE</label>
+              <input id="scrSearchInput" type="text" placeholder="Type name, AMC, or AMFI code…" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="scrAmcFilter">FUND HOUSE (AMC)</label>
+              <select id="scrAmcFilter">
+                <option value="">All Fund Houses</option>
+              </select>
+            </div>
           </div>
           <div class="toggle-row">
             <label class="checkbox-label">
@@ -458,8 +468,11 @@
       <div class="card control-card">
         <div class="control-grid cols-4">
           <div class="field span-2">
-            <label for="btFundSelect">MUTUAL FUND SCHEME</label>
-            <select id="btFundSelect"></select>
+            <label for="btFundSearch">FIND &amp; SELECT MUTUAL FUND <span id="btFundMatchCount" class="mono"></span></label>
+            <div class="inline-pair" style="grid-template-columns: 0.85fr 1.4fr;">
+              <input id="btFundSearch" type="text" placeholder="Filter by name, AMC, or code…" autocomplete="off" />
+              <select id="btFundSelect" aria-label="Mutual fund scheme"></select>
+            </div>
           </div>
           <div class="field">
             <label for="btEntryDate">ENTRY DATE</label>

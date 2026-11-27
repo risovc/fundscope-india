@@ -19,6 +19,7 @@ Accuracy Guarantee:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import hmac
 import json
@@ -613,7 +614,8 @@ def fetch_mfapi_monthly_history(code: str) -> dict[str, float]:
     return {ym: v[1] for ym, v in monthly.items()}
 
 
-def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool) -> int:
+def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int = 10) -> int:
+    t0 = time.monotonic()
     with open(DEFAULT_UNIVERSE_PATH, "r", encoding="utf-8") as fp:
         template = json.load(fp)
     categories = template["categories"]
@@ -626,9 +628,9 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool) -> int:
         bkt = os.environ.get("R2_BUCKET_NAME", "fundscope-data")
         if acct and akey and skey:
             r2 = R2Client(acct, akey, skey, bkt)
-            print(f"[R2] Configured target bucket '{bkt}' ({acct[:6]}...)")
+            print(f"[R2] Configured target bucket '{bkt}' ({acct[:6]}...)", flush=True)
         else:
-            print("[R2] R2_* env vars not set; running in local-output mode.")
+            print("[R2] R2_* env vars not set; running in local-output mode.", flush=True)
 
     tracker_local = os.path.join(DATA_DIR, "amfi-tracker.json")
     tracker: dict[str, dict] = {}
@@ -636,7 +638,7 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool) -> int:
         prev = r2.get_json("state/amfi-tracker.json")
         if isinstance(prev, dict):
             tracker = prev
-            print(f"[State] Loaded {len(tracker)} tracked schemes from R2 state/amfi-tracker.json")
+            print(f"[State] Loaded {len(tracker)} tracked schemes from R2 state/amfi-tracker.json", flush=True)
     elif os.path.exists(tracker_local):
         with open(tracker_local, "r", encoding="utf-8") as fp:
             tracker = json.load(fp)
@@ -652,36 +654,43 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool) -> int:
 
     if len(live_map) < 10:
         print(f"[AMFI] Direct NAVAll.txt yielded only {len(live_map)} schemes; switching to api.mfapi.in fallback...", flush=True)
-        live_map, prefetched_histories = fallback_discover_via_mfapi(max_per_cat=10)
+        live_map, prefetched_histories = fallback_discover_via_mfapi(max_per_cat=250 if sync_all else 10)
 
     cat_counts: dict[str, int] = {}
     for rec in live_map.values():
         cat_counts[rec["category"]] = cat_counts.get(rec["category"], 0) + 1
     print(f"[AMFI] Active Direct-Growth pool ({len(live_map)} schemes): {cat_counts}", flush=True)
 
-    selected_codes = list(live_map.keys()) if sync_all else select_curated_codes(live_map, max_per_cat=10)
-    print(f"[Sync] Processing {len(selected_codes)} verified AMFI schemes (mode={'ALL' if sync_all else 'CURATED'})...", flush=True)
+    # Always keep updating schemes already tracked from any previous --all run!
+    base_codes = list(live_map.keys()) if sync_all else select_curated_codes(live_map, max_per_cat=10)
+    already_tracked_live = [c for c in tracker if c in live_map]
+    selected_codes = list(dict.fromkeys(base_codes + already_tracked_live))
+    print(
+        f"[Sync] Processing {len(selected_codes)} verified AMFI schemes "
+        f"(mode={'ALL' if sync_all else 'CURATED+TRACKED'}, workers={workers})...",
+        flush=True,
+    )
 
     today = date.today()
     today_iso = str(today)
     end_ym = f"{today.year:04d}-{today.month:02d}"
     dates = build_monthly_grid("2013-01", end_ym)
 
-    for idx, code in enumerate(selected_codes, 1):
+    def process_one(code: str) -> tuple[str, dict, bool]:
         info = live_map[code]
         rec = tracker.get(code, {})
-        monthly_navs: dict[str, float] = rec.get("monthlyNavs", {})
+        monthly_navs: dict[str, float] = dict(rec.get("monthlyNavs", {}))
+        did_backfill = False
 
         if len(monthly_navs) < 12:
             if code in prefetched_histories:
-                monthly_navs = prefetched_histories[code]
+                monthly_navs = dict(prefetched_histories[code])
             else:
-                print(f"  [{idx}/{len(selected_codes)}] Backfilling AMFI #{code} ({info['name'][:50]})...", flush=True)
                 try:
                     monthly_navs = fetch_mfapi_monthly_history(code)
+                    did_backfill = True
                 except Exception as exc:
                     print(f"    [WARN] Backfill failed for #{code}: {exc}", file=sys.stderr, flush=True)
-                time.sleep(0.2)
 
         ym_latest = info["latestDate"][:7]
         monthly_navs[ym_latest] = round(info["latestNav"], 4)
@@ -705,7 +714,7 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool) -> int:
             except Exception:
                 pass
 
-        tracker[code] = {
+        updated = {
             **info,
             "ter": ter,
             "terVerified": ter_verified,
@@ -716,6 +725,33 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool) -> int:
             "statusNote": "",
             "monthlyNavs": monthly_navs,
         }
+        return code, updated, did_backfill
+
+    # Process in parallel batches with incremental R2 checkpoints every 150 schemes
+    batch_size = 150
+    done_total = 0
+    backfilled_total = 0
+    for b_start in range(0, len(selected_codes), batch_size):
+        batch = selected_codes[b_start : b_start + batch_size]
+        with ThreadPoolExecutor(max_workers=max(1, min(workers, 16))) as pool:
+            futs = [pool.submit(process_one, c) for c in batch]
+            for fut in as_completed(futs):
+                code, updated, did_bf = fut.result()
+                tracker[code] = updated
+                done_total += 1
+                if did_bf:
+                    backfilled_total += 1
+                if done_total % 50 == 0 or done_total == len(selected_codes):
+                    elapsed = time.monotonic() - t0
+                    print(
+                        f"  [Progress] {done_total}/{len(selected_codes)} schemes "
+                        f"({backfilled_total} backfilled, {elapsed:.1f}s elapsed)",
+                        flush=True,
+                    )
+        # Incremental checkpoint during large multi-batch runs so progress is never lost
+        if r2 and len(selected_codes) > batch_size and b_start + batch_size < len(selected_codes):
+            print(f"  [Checkpoint] Saving {len(tracker)} schemes to R2 state/amfi-tracker.json...", flush=True)
+            r2.put_json("state/amfi-tracker.json", tracker)
 
     # Survivorship protection: flag schemes absent from AMFI NAVAll.txt for >15 days
     for code, rec in tracker.items():
@@ -873,8 +909,9 @@ def main() -> int:
     parser.add_argument("--all", action="store_true", help="Collect ALL open-ended Direct-Growth schemes across 7 SEBI categories")
     parser.add_argument("--local-only", action="store_true", help="Write JSONs locally without uploading to Cloudflare R2")
     parser.add_argument("--no-kuvera", action="store_true", help="Skip Kuvera ISIN TER/AUM enrichment")
+    parser.add_argument("--workers", type=int, default=10, help="Concurrent HTTP workers for backfill & enrichment (default 10)")
     args = parser.parse_args()
-    return run_sync(sync_all=args.all, local_only=args.local_only, enrich_kuvera=not args.no_kuvera)
+    return run_sync(sync_all=args.all, local_only=args.local_only, enrich_kuvera=not args.no_kuvera, workers=args.workers)
 
 
 if __name__ == "__main__":

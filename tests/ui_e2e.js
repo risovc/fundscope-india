@@ -297,6 +297,31 @@ async function run() {
       await cdp.screenshot('v3_02_rolling_returns.png');
     });
 
+    await check('Instant fund search filters Tab 2 screener & Tab 4 backtracker selector cleanly', async () => {
+      const info = await cdp.evalJs(`
+        window.FundScopeApp.switchTab('tab-screener');
+        const s2 = document.getElementById('scrSearchInput');
+        s2.value = 'Pragati';
+        s2.dispatchEvent(new Event('input'));
+        const rowsFiltered = document.querySelectorAll('#screenerTbody tr').length;
+        s2.value = '';
+        s2.dispatchEvent(new Event('input'));
+
+        window.FundScopeApp.switchTab('tab-backtrack');
+        const s4 = document.getElementById('btFundSearch');
+        s4.value = 'Arbitrage';
+        s4.dispatchEvent(new Event('input'));
+        const opts = document.querySelectorAll('#btFundSelect option').length;
+        const matchLabel = document.getElementById('btFundMatchCount').textContent;
+        s4.value = '';
+        s4.dispatchEvent(new Event('input'));
+        return { rowsFiltered, opts, matchLabel };
+      `);
+      if (info.rowsFiltered !== 1 || info.opts < 2 || !/match/.test(info.matchLabel)) {
+        throw new Error(`Search check failed: ${JSON.stringify(info)}`);
+      }
+    });
+
     await check('Opening a shared plan link restores the same four answers', async () => {
       await cdp.send('Page.navigate', { url: 'about:blank' });
       await sleep(200);

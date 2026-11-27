@@ -494,9 +494,11 @@
     syncWeightsFromSliders();
 
     const catId = $('scrCategory').value;
+    const catChanged = STATE.screenerCategory !== catId;
     STATE.screenerCategory = catId;
     const sortBy = $('scrSortBy').value;
     const showDead = $('scrShowDead').checked;
+    const searchQuery = ($('scrSearchInput') ? $('scrSearchInput').value : '').trim().toLowerCase();
 
     const catMeta = ds.categories.find((c) => c.id === catId);
     const bench = ds.benchmarks[catMeta.benchmarkId];
@@ -504,6 +506,18 @@
 
     const lastIdx = ds.dates.length - 1;
     const rawFunds = ds.funds.filter((f) => f.category === catId && (showDead || f.status === 'active'));
+
+    // Populate AMC filter dropdown cleanly for the active category
+    const amcSel = $('scrAmcFilter');
+    if (amcSel) {
+      const prevAmc = catChanged ? '' : amcSel.value;
+      const amcs = Array.from(new Set(rawFunds.map((f) => f.amc).filter(Boolean))).sort();
+      amcSel.innerHTML = `<option value="">All Fund Houses (${amcs.length})</option>` +
+        amcs.map((a) => `<option value="${esc(a)}">${esc(a)}</option>`).join('');
+      amcSel.value = amcs.includes(prevAmc) ? prevAmc : '';
+    }
+    const amcFilter = amcSel ? amcSel.value : '';
+
     const computed = rawFunds
       .map((fund) => ({
         fund,
@@ -513,7 +527,16 @@
 
     const ranked = E.rankCandidates(computed, 'custom', STATE.customWeights);
 
-    const sorted = ranked.slice().sort((a, b) => {
+    const filtered = ranked.filter((r) => {
+      if (amcFilter && r.fund.amc !== amcFilter) return false;
+      if (searchQuery) {
+        const hay = `${r.fund.name} ${r.fund.amc} ${r.fund.code} ${r.fund.style}`.toLowerCase();
+        if (!hay.includes(searchQuery)) return false;
+      }
+      return true;
+    });
+
+    const sorted = filtered.slice().sort((a, b) => {
       if (sortBy === 'customScore') return b.score - a.score;
       if (sortBy === 'roll3Beat') {
         const av = a.metrics.roll3Y ? a.metrics.roll3Y.beatRatePct : -1;
@@ -1054,12 +1077,25 @@
     populateBacktrackerEntryDates(fund.code);
   }
 
-  function populateFundSelect() {
+  function populateFundSelect(filterText) {
     const ds = STATE.dataset;
     const sel = $('btFundSelect');
     const prev = sel.value;
+    const q = (filterText || '').trim().toLowerCase();
+    const matched = q
+      ? ds.funds.filter((f) => `${f.name} ${f.amc} ${f.code} ${f.category}`.toLowerCase().includes(q))
+      : ds.funds;
+    const listToShow = matched.length ? matched : ds.funds;
+
+    const countEl = $('btFundMatchCount');
+    if (countEl) {
+      countEl.textContent = q
+        ? `(${matched.length} match${matched.length === 1 ? '' : 'es'})`
+        : `(${ds.funds.length} funds)`;
+    }
+
     const groups = new Map();
-    for (const f of ds.funds) {
+    for (const f of listToShow) {
       if (!groups.has(f.category)) groups.set(f.category, []);
       groups.get(f.category).push(f);
     }
@@ -1072,9 +1108,9 @@
       html += '</optgroup>';
     }
     sel.innerHTML = html;
-    if (prev && ds.funds.some((f) => f.code === prev)) sel.value = prev;
-    else {
-      const def = ds.funds.find((f) => f.code === 'FC_ACT_01') || ds.funds[0];
+    if (prev && listToShow.some((f) => f.code === prev)) sel.value = prev;
+    else if (listToShow.length) {
+      const def = !q ? (listToShow.find((f) => f.code === 'FC_ACT_01') || listToShow[0]) : listToShow[0];
       if (def) sel.value = def.code;
     }
   }
@@ -1197,9 +1233,12 @@
     });
 
     // Wire Tab 2 listeners
-    ['scrCategory', 'scrSortBy', 'scrShowDead'].forEach((id) => {
-      $(id).addEventListener('change', renderScreener);
+    ['scrCategory', 'scrSortBy', 'scrShowDead', 'scrAmcFilter'].forEach((id) => {
+      if ($(id)) $(id).addEventListener('change', renderScreener);
     });
+    if ($('scrSearchInput')) {
+      $('scrSearchInput').addEventListener('input', renderScreener);
+    }
     ['wRollBeat', 'wDownCap', 'wSortino', 'wTer', 'wTrail3Y', 'wLowVol'].forEach((id) => {
       $(id).addEventListener('input', renderScreener);
     });
@@ -1218,6 +1257,16 @@
     $('wfCohortSelect').addEventListener('change', renderWalkForwardCohortChart);
 
     // Wire Tab 4 listeners
+    if ($('btFundSearch')) {
+      $('btFundSearch').addEventListener('input', () => {
+        const before = $('btFundSelect').value;
+        populateFundSelect($('btFundSearch').value);
+        if ($('btFundSelect').value !== before) {
+          populateBacktrackerEntryDates($('btFundSelect').value);
+          renderBacktracker();
+        }
+      });
+    }
     $('btFundSelect').addEventListener('change', () => {
       populateBacktrackerEntryDates($('btFundSelect').value);
       renderBacktracker();

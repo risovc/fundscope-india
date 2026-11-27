@@ -242,8 +242,9 @@
     svg += `<text x="${(pad.left + plotW / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="var(--text-muted)" font-size="11">Downside Capture Ratio % (Lower = Better Crash Protection)</text>`;
     svg += `<text x="14" y="${(pad.top + plotH / 2).toFixed(1)}" text-anchor="middle" transform="rotate(-90 14 ${(pad.top + plotH / 2).toFixed(1)})" fill="var(--text-muted)" font-size="11">Median Rolling 3Y CAGR</text>`;
 
-    // Points
-    pts.forEach((p) => {
+    // Points — when a category has >14 schemes, label only Index + top 5 ranked dots to prevent text clutter (all dots retain hover tooltips)
+    const dense = pts.length > 14;
+    pts.forEach((p, idx) => {
       const cx = xOf(p.metrics.downsideCapture);
       const cy = yOf(p.metrics.roll3Y.median * 100);
       let fill = 'var(--accent)';
@@ -255,12 +256,13 @@
       const flipLeft = cx > W - 165;
       const lblX = flipLeft ? cx - 9 : cx + 9;
       const anchor = flipLeft ? 'end' : 'start';
+      const showLabel = !dense || p.fund.isIndex || idx < 5;
       svg += `
         <g>
-          <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${p.fund.isIndex ? 6.5 : 5.5}" fill="${fill}" stroke="var(--bg-surface)" stroke-width="1.5">
-            <title>${esc(p.fund.name)} | Downside Capture: ${p.metrics.downsideCapture.toFixed(0)}% | Median 3Y: ${(p.metrics.roll3Y.median * 100).toFixed(1)}% | TER: ${p.fund.ter}%</title>
+          <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${p.fund.isIndex ? 6.5 : 5}" fill="${fill}" stroke="var(--bg-surface)" stroke-width="1.4">
+            <title>${esc(p.fund.name)} | Downside Capture: ${p.metrics.downsideCapture.toFixed(0)}% | Median 3Y: ${(p.metrics.roll3Y.median * 100).toFixed(1)}% | TER: ${p.fund.terVerified === false ? 'Unverified' : p.fund.ter + '%'}</title>
           </circle>
-          <text x="${lblX.toFixed(1)}" y="${(cy + 3.5).toFixed(1)}" text-anchor="${anchor}" fill="var(--text-secondary)" font-size="10">${esc(shortName)}</text>
+          ${showLabel ? `<text x="${lblX.toFixed(1)}" y="${(cy + 3.5).toFixed(1)}" text-anchor="${anchor}" fill="var(--text-secondary)" font-size="10">${esc(shortName)}</text>` : ''}
         </g>
       `;
     });

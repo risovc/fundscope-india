@@ -38,7 +38,7 @@ jobs:
           R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME || 'fundscope-data' }}
         run: |
           if [ "${{ github.event.inputs.mode }}" = "all" ]; then
-            python3 scripts/sync_amfi_to_r2.py --all
+            python3 scripts/sync_amfi_to_r2.py --all --workers 12
           else
-            python3 scripts/sync_amfi_to_r2.py
+            python3 scripts/sync_amfi_to_r2.py --workers 10
           fi
