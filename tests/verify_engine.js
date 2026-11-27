@@ -1,0 +1,342 @@
+#!/usr/bin/env node
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+const E = require('../engine.js');
+
+const DATA_PATH = path.join(__dirname, '..', 'data', 'mf-universe.json');
+const dataset = JSON.parse(fs.readFileSync(DATA_PATH, 'utf8'));
+
+let passed = 0;
+let failed = 0;
+
+function check(name, fn) {
+  try {
+    fn();
+    passed++;
+    console.log(`  [PASS] ${name}`);
+  } catch (err) {
+    failed++;
+    console.error(`  [FAIL] ${name}: ${err.message}`);
+  }
+}
+
+console.log('=== FundScope India Engine Verification ===');
+
+check('Dataset integrity: 7 categories, 56 schemes, 8 dead/merged', () => {
+  assert.strictEqual(dataset.categories.length, 7);
+  assert.strictEqual(dataset.funds.length, 56);
+  const dead = dataset.funds.filter((f) => f.status !== 'active');
+  assert.strictEqual(dead.length, 8);
+  assert.ok(dataset.dates.length >= 160);
+});
+
+check('XIRR exact match on 3-year 15% CAGR lump sum', () => {
+  const cf = [
+    { date: '2020-01-01', amount: -100000 },
+    { date: '2023-01-01', amount: 100000 * Math.pow(1.15, 3) },
+  ];
+  const r = E.computeXIRR(cf);
+  assert.ok(Math.abs(r - 0.15) < 0.0005, `Expected ~0.15, got ${r}`);
+});
+
+check('XIRR exact match on 12-month monthly SIP at known rate', () => {
+  const rTrue = 0.12;
+  const cf = [];
+  let fv = 0;
+  for (let m = 0; m < 12; m++) {
+    const dt = `2024-${String(m + 1).padStart(2, '0')}-01`;
+    cf.push({ date: dt, amount: -10000 });
+    const yrs = (Date.UTC(2025, 0, 1) - Date.UTC(2024, m, 1)) / (365.25 * 86400000);
+    fv += 10000 * Math.pow(1 + rTrue, yrs);
+  }
+  cf.push({ date: '2025-01-01', amount: fv });
+  const r = E.computeXIRR(cf);
+  assert.ok(Math.abs(r - rTrue) < 1e-5, `Expected ${rTrue}, got ${r}`);
+});
+
+check('Spearman rank correlation: monotonic +1, anti-monotonic -1, ties handled', () => {
+  assert.ok(Math.abs(E.spearmanRankCorrelation([1, 2, 3, 4, 5], [10, 20, 30, 40, 50]) - 1) < 1e-9);
+  assert.ok(Math.abs(E.spearmanRankCorrelation([1, 2, 3, 4, 5], [50, 40, 30, 20, 10]) + 1) < 1e-9);
+  const tied = E.spearmanRankCorrelation([1, 2, 2, 4, 5], [1, 2, 3, 4, 5]);
+  assert.ok(tied > 0.95 && tied <= 1.0);
+});
+
+check('STRICT NO-LOOKAHEAD: mutating future NAVs after asOfIdx leaves metrics bit-identical', () => {
+  const f1 = JSON.parse(JSON.stringify(dataset.funds.find((f) => f.code === 'FC_ACT_01')));
+  const f2 = JSON.parse(JSON.stringify(f1));
+  const bench = dataset.benchmarks.NIFTY500_TRI.navs;
+  const t = 84; // Jan 2020
+  for (let i = t + 1; i < f2.navs.length; i++) {
+    f2.navs[i] = f2.navs[i] * 5.0; // Extreme future mutation
+  }
+  const m1 = E.computeFundMetrics(f1, bench, dataset.dates, t);
+  const m2 = E.computeFundMetrics(f2, bench, dataset.dates, t);
+  assert.deepStrictEqual(m1, m2);
+});
+
+check('Indian Equity LTCG tax exactness: 12.5% above Rs 1,25,000 FY exemption', () => {
+  const fakeDates = [];
+  const navs = [];
+  for (let m = 0; m <= 24; m++) {
+    const y = 2022 + Math.floor(m / 12);
+    const mo = (m % 12) + 1;
+    fakeDates.push(`${y}-${String(mo).padStart(2, '0')}-01`);
+    navs.push(m === 24 ? 140 : 100); // +40% gain over 24m
+  }
+  const fund = { code: 'TEST_EQ', taxClass: 'equity', navs };
+  const sim = E.simulatePortfolioPath({
+    dates: fakeDates,
+    startIdx: 0,
+    endIdx: 24,
+    schedule: Array.from({ length: 25 }, () => [fund]),
+    mode: 'lumpsum',
+    amount: 1000000, // 10L -> 14L gross (4L gain)
+    taxSlabPct: 30,
+    applyTaxes: true,
+    applyExitLoad: true,
+    exitLoadPct: 1.0,
+    exitLoadMonths: 12,
+  });
+  // Gain = 4,00,000; Exempt = 1,25,000; Taxable = 2,75,000; Tax = 12.5% = 34,375; Exit load = 0
+  assert.strictEqual(sim.totalExitLoadPaid, 0);
+  assert.ok(Math.abs(sim.totalTaxPaid - 34375) < 0.01, `Expected 34375, got ${sim.totalTaxPaid}`);
+  assert.ok(Math.abs(sim.finalNetValue - (1400000 - 34375)) < 0.01);
+});
+
+check('Indian Equity STCG + 1% Exit Load exactness (< 12 months)', () => {
+  const fakeDates = [];
+  const navs = [];
+  for (let m = 0; m <= 6; m++) {
+    fakeDates.push(`2024-${String(m + 1).padStart(2, '0')}-01`);
+    navs.push(m === 6 ? 120 : 100); // +20% in 6m
+  }
+  const fund = { code: 'TEST_EQ_ST', taxClass: 'equity', navs };
+  const sim = E.simulatePortfolioPath({
+    dates: fakeDates,
+    startIdx: 0,
+    endIdx: 6,
+    schedule: Array.from({ length: 7 }, () => [fund]),
+    mode: 'lumpsum',
+    amount: 100000, // 1L -> 1.2L gross
+    taxSlabPct: 30,
+    applyTaxes: true,
+    applyExitLoad: true,
+    exitLoadPct: 1.0,
+    exitLoadMonths: 12,
+  });
+  // Exit load = 1% of 120,000 = 1,200; Gain after load = 18,800; STCG 20% = 3,760
+  assert.ok(Math.abs(sim.totalExitLoadPaid - 1200) < 0.01);
+  assert.ok(Math.abs(sim.totalTaxPaid - 3760) < 0.01);
+  assert.ok(Math.abs(sim.finalNetValue - (120000 - 1200 - 3760)) < 0.01);
+});
+
+check('Indian Debt taxation exactness: taxed at marginal slab (30%) even after 36m', () => {
+  const fakeDates = [];
+  const navs = [];
+  for (let m = 0; m <= 36; m++) {
+    const y = 2021 + Math.floor(m / 12);
+    const mo = (m % 12) + 1;
+    fakeDates.push(`${y}-${String(mo).padStart(2, '0')}-01`);
+    navs.push(m === 36 ? 125 : 100);
+  }
+  const fund = { code: 'TEST_DEBT', taxClass: 'debt', navs };
+  const sim = E.simulatePortfolioPath({
+    dates: fakeDates,
+    startIdx: 0,
+    endIdx: 36,
+    schedule: Array.from({ length: 37 }, () => [fund]),
+    mode: 'lumpsum',
+    amount: 200000, // 2L -> 2.5L (50k gain)
+    taxSlabPct: 30,
+    applyTaxes: true,
+    applyExitLoad: false,
+    exitLoadPct: 0,
+    exitLoadMonths: 0,
+  });
+  // Tax = 30% of 50,000 = 15,000
+  assert.ok(Math.abs(sim.totalTaxPaid - 15000) < 0.01, `Expected 15000, got ${sim.totalTaxPaid}`);
+});
+
+check('Horizon Analyzer classifies 1Y Small Cap as Avoid and 10Y Flexi Cap as Strong Fit', () => {
+  const h1 = E.analyzeHorizon(dataset, 1, 30, 'moderate');
+  const sc1 = h1.find((x) => x.category === 'Small Cap');
+  const liq1 = h1.find((x) => x.category === 'Liquid & Arbitrage');
+  assert.strictEqual(sc1.fit, 'Avoid');
+  assert.strictEqual(liq1.fit, 'Strong Fit');
+
+  const h10 = E.analyzeHorizon(dataset, 10, 30, 'moderate');
+  const fc10 = h10.find((x) => x.category === 'Flexi Cap');
+  assert.strictEqual(fc10.fit, 'Strong Fit');
+});
+
+check('Walk-Forward Backtest runs cleanly across ALL 7 categories (SIP & Lump Sum)', () => {
+  for (const cat of dataset.categories) {
+    const res = E.runWalkForwardBacktest(dataset, {
+      categoryId: cat.id,
+      horizonYears: 5,
+      topN: 2,
+      mode: 'sip',
+      amount: 10000,
+      rebalanceFreqMonths: 12,
+      taxSlabPct: 30,
+      applyTaxes: true,
+      applyExitLoad: true,
+      includeDeadFunds: true,
+    });
+    assert.strictEqual(res.summary.length, E.STRATEGY_CATALOG.length);
+    for (const s of res.summary) {
+      assert.ok(Number.isFinite(s.medianXirrNet), `${cat.id}/${s.id} XIRR NaN`);
+      assert.ok(s.medianFinalValue > 0, `${cat.id}/${s.id} final value <= 0`);
+    }
+    assert.ok(res.signalIC.length === 8);
+  }
+});
+
+check('Survivorship Bias proof: including dead/merged schemes lowers category-average return', () => {
+  const withDead = E.runWalkForwardBacktest(dataset, {
+    categoryId: 'Small Cap',
+    horizonYears: 5,
+    mode: 'lumpsum',
+    amount: 500000,
+    includeDeadFunds: true,
+  });
+  const withoutDead = E.runWalkForwardBacktest(dataset, {
+    categoryId: 'Small Cap',
+    horizonYears: 5,
+    mode: 'lumpsum',
+    amount: 500000,
+    includeDeadFunds: false,
+  });
+  const avgWith = withDead.summary.find((s) => s.id === 'category_median').meanXirrNet;
+  const avgWithout = withoutDead.summary.find((s) => s.id === 'category_median').meanXirrNet;
+  assert.ok(avgWithout > avgWith, `Expected survivorship bias (withoutDead ${avgWithout} > withDead ${avgWith})`);
+});
+
+check('Forensic Fund Backtracker audits past pick + counterfactual review trigger cleanly', () => {
+  const bt = E.backtrackFund(dataset, {
+    fundCode: 'FC_ACT_05', // Closet indexer
+    entryDate: '2017-01-01',
+    mode: 'sip',
+    amount: 15000,
+    taxSlabPct: 30,
+    applyTaxes: true,
+    applyExitLoad: true,
+    exitTriggerAlphaPct: -0.5,
+  });
+  assert.ok(Number.isFinite(bt.holdSim.xirrNet));
+  assert.ok(Number.isFinite(bt.idxSim.xirrNet));
+  assert.ok(bt.yearlyAudit.length >= 8);
+  assert.ok(bt.entrySnapshot.rank3Y >= 1);
+});
+
+check('Import Parser ingests mfapi.in JSON and CSV formats onto monthly timeline', () => {
+  const sampleJson = JSON.stringify({
+    meta: { scheme_code: 122639, scheme_name: 'Parag Parikh Flexi Cap Direct Growth' },
+    data: Array.from({ length: 24 }, (_, k) => {
+      const y = 2023 + Math.floor(k / 12);
+      const m = (k % 12) + 1;
+      return { date: `15-${String(m).padStart(2, '0')}-${y}`, nav: (50 + k * 1.4).toFixed(4) };
+    }),
+  });
+  const parsedJson = E.parseImportedFund(sampleJson, { category: 'Flexi Cap', ter: 0.62 }, dataset.dates);
+  assert.strictEqual(parsedJson.code, '122639');
+  assert.strictEqual(parsedJson.navs.filter((v) => v !== null).length, 24);
+
+  const sampleCsv = ['date,nav']
+    .concat(
+      Array.from({ length: 18 }, (_, k) => {
+        const y = 2024 + Math.floor(k / 12);
+        const m = (k % 12) + 1;
+        return `${y}-${String(m).padStart(2, '0')}-10,${(20 + k * 0.5).toFixed(2)}`;
+      })
+    )
+    .join('\n');
+  const parsedCsv = E.parseImportedFund(sampleCsv, { name: 'Custom CSV Fund', category: 'Mid Cap' }, dataset.dates);
+  assert.strictEqual(parsedCsv.navs.filter((v) => v !== null).length, 18);
+});
+
+check('Growth path: one point per month, lower edge <= typical <= upper edge, amount put in matches', () => {
+  for (const mode of ['sip', 'lumpsum']) {
+    const rec = E.recommendForGoal(dataset, { horizonYears: 5, mode, amount: 10000, riskComfort: 'moderate', taxSlabPct: 30 });
+    const p = rec.projection.path;
+    assert.strictEqual(p.length, 61);
+    for (const pt of p) {
+      assert.ok(pt.p10 <= pt.median + 1e-6 && pt.median <= pt.p90 + 1e-6, `Band out of order at month ${pt.month}`);
+    }
+    assert.strictEqual(p[0].invested, 10000);
+    assert.strictEqual(p[p.length - 1].invested, rec.projection.totalInvested);
+  }
+});
+
+check('Backtracker rolling 3-year series matches an independent calculation', () => {
+  const bt = E.backtrackFund(dataset, { fundCode: 'FC_ACT_01', entryDate: '2018-01-01' });
+  const fund = dataset.funds.find((f) => f.code === 'FC_ACT_01');
+  assert.strictEqual(bt.rollingSeries.length, dataset.dates.length - 36);
+  const first = bt.rollingSeries[0];
+  const i = dataset.dates.indexOf(first.date);
+  const expected = Math.pow(fund.navs[i] / fund.navs[i - 36], 1 / 3) - 1;
+  assert.ok(Math.abs(first.fund - expected) < 1e-12, `Expected ${expected}, got ${first.fund}`);
+});
+
+check('Unverified fee: kept out of ranking and the closet-indexer flag, and called out on the fund card', () => {
+  const copy = JSON.parse(JSON.stringify(dataset));
+  const closet = copy.funds.find((f) => f.code === 'FC_ACT_05');
+  const bench = copy.benchmarks.NIFTY500_TRI.navs;
+  const last = copy.dates.length - 1;
+  assert.strictEqual(E.computeFundMetrics(closet, bench, copy.dates, last).isClosetIndexer, true);
+  closet.terVerified = false;
+  const after = E.computeFundMetrics(closet, bench, copy.dates, last);
+  assert.ok(Number.isNaN(after.ter));
+  assert.strictEqual(after.isClosetIndexer, false);
+
+  for (const f of copy.funds) f.terVerified = false;
+  const rec = E.recommendForGoal(copy, { horizonYears: 6, mode: 'sip', amount: 10000, riskComfort: 'moderate', taxSlabPct: 30 });
+  for (const c of rec.recommendedCategories) {
+    for (const f of c.shortlistedFunds) {
+      assert.strictEqual(f.terVerified, false);
+      assert.ok(/could not be verified/.test(f.watchOuts[0]), `Missing fee warning on ${f.code}`);
+      assert.ok(!f.whyPoints.some((pt) => /fee|cost \(/i.test(pt)), `Fee claim on unverified ${f.code}`);
+    }
+  }
+});
+
+check('Goal Advisor: allocations sum to 100%, Arbitrage prioritized at 30% slab for <1Y, Small Cap excluded at <=5Y', () => {
+  for (const yrs of [0.5, 2, 4, 6, 10]) {
+    for (const risk of ['low', 'moderate', 'high']) {
+      const rec = E.recommendForGoal(dataset, {
+        horizonYears: yrs,
+        mode: 'sip',
+        amount: 15000,
+        riskComfort: risk,
+        taxSlabPct: 30,
+      });
+      const totalW = rec.recommendedCategories.reduce((s, c) => s + c.weightPct, 0);
+      assert.strictEqual(totalW, 100, `Weights did not sum to 100 for ${yrs}Y/${risk}: ${totalW}`);
+      assert.ok(rec.strategyHeadline.length > 10);
+      assert.ok(rec.projection.conservative.netValue <= rec.projection.typical.netValue + 1);
+      assert.ok(rec.projection.typical.netValue <= rec.projection.optimistic.netValue + 1);
+      for (const c of rec.recommendedCategories) {
+        assert.ok(c.shortlistedFunds.length >= 2, `Expected >=2 funds for ${c.category}`);
+        for (const f of c.shortlistedFunds) {
+          assert.ok(f.whyPoints.length >= 1, `Missing plain-English whyPoints on ${f.code}`);
+          assert.ok(f.watchOuts.length >= 1, `Missing watchOuts on ${f.code}`);
+        }
+      }
+      if (yrs <= 4 || risk === 'low') {
+        assert.ok(
+          !rec.recommendedCategories.some((c) => c.category === 'Small Cap'),
+          `Small Cap should not be recommended for ${yrs}Y/${risk}`
+        );
+      }
+    }
+  }
+  const short30 = E.recommendForGoal(dataset, { horizonYears: 0.5, mode: 'lumpsum', amount: 200000, riskComfort: 'low', taxSlabPct: 30 });
+  const topShortFund = short30.recommendedCategories[0].shortlistedFunds[0];
+  assert.ok(/arbitrage/i.test(topShortFund.name), `Expected Arbitrage first for 30% slab <1Y, got ${topShortFund.name}`);
+});
+
+console.log(`\nSummary: ${passed} passed, ${failed} failed.`);
+process.exit(failed > 0 ? 1 : 0);

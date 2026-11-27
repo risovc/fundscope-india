@@ -1,0 +1,8 @@
+# Cloudflare Pages + R2 Binding Configuration for FundScope India
+name = "fundscope-india"
+pages_build_output_dir = "."
+compatibility_date = "2026-11-01"
+
+[[r2_buckets]]
+binding = "MF_DATA"
+bucket_name = "fundscope-data"

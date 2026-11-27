@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://invest.chakrabortty.in/sitemap.xml

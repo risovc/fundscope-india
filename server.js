@@ -1,0 +1,128 @@
+#!/usr/bin/env node
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const PORT = Number(process.env.PORT) || 8088;
+const ROOT = __dirname;
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.txt': 'text/plain; charset=utf-8',
+  '.zip': 'application/zip',
+  '.csv': 'text/csv; charset=utf-8',
+};
+
+function handleApiUniverse(reqUrl, res) {
+  const cat = (reqUrl.searchParams.get('category') || '').trim().toLowerCase();
+  const file = (reqUrl.searchParams.get('file') || 'mf-universe.json').trim();
+
+  let target = path.join(ROOT, 'data', 'mf-universe.json');
+  if (cat && /^[a-z0-9-]{2,40}$/.test(cat)) {
+    target = path.join(ROOT, 'data', 'categories', `${cat}.json`);
+  } else if (['mf-universe.json', 'manifest.json', 'search-index.json'].includes(file)) {
+    target = path.join(ROOT, 'data', file);
+  } else {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Invalid dataset key' }));
+    return;
+  }
+
+  fs.stat(target, (err, st) => {
+    if (err || !st.isFile()) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Dataset file not found locally' }));
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': st.size,
+      'X-FundScope-Source': 'local-dev',
+      'Connection': 'close',
+    });
+    fs.createReadStream(target).pipe(res);
+  });
+}
+
+async function handleApiMf(reqUrl, res) {
+  const q = (reqUrl.searchParams.get('q') || '').trim();
+  const code = (reqUrl.searchParams.get('code') || '').trim();
+  let upstream = '';
+  if (code && /^\d{4,8}$/.test(code)) {
+    upstream = `https://api.mfapi.in/mf/${encodeURIComponent(code)}`;
+  } else if (q && q.length >= 2 && q.length <= 80) {
+    upstream = `https://api.mfapi.in/mf/search?q=${encodeURIComponent(q)}`;
+  } else {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Provide ?q=<query> or ?code=<scheme_code>' }));
+    return;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const resp = await fetch(upstream, { signal: controller.signal });
+    clearTimeout(timer);
+    const text = await resp.text();
+    res.writeHead(resp.status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'public, max-age=3600',
+    });
+    res.end(text);
+  } catch (err) {
+    res.writeHead(502, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: `Upstream api.mfapi.in unreachable: ${err.message}` }));
+  }
+}
+
+const server = http.createServer((req, res) => {
+  const reqUrl = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
+  if (reqUrl.pathname === '/api/universe') {
+    handleApiUniverse(reqUrl, res);
+    return;
+  }
+  if (reqUrl.pathname === '/api/mf') {
+    handleApiMf(reqUrl, res);
+    return;
+  }
+
+  let relPath = decodeURIComponent(reqUrl.pathname);
+  if (relPath === '/') relPath = '/index.html';
+  const safePath = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
+  const fullPath = path.join(ROOT, safePath);
+
+  if (!fullPath.startsWith(ROOT)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+
+  fs.stat(fullPath, (err, st) => {
+    if (err || !st.isFile()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not Found');
+      return;
+    }
+    const ext = path.extname(fullPath).toLowerCase();
+    const headers = {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Content-Length': st.size,
+      'Connection': 'close',
+    };
+    if (ext === '.zip') {
+      headers['Content-Disposition'] = `attachment; filename="${path.basename(fullPath)}"`;
+    }
+    res.writeHead(200, headers);
+    fs.createReadStream(fullPath).pipe(res);
+  });
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`FundScope India listening on http://127.0.0.1:${PORT}/`);
+});

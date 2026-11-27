@@ -1,0 +1,4 @@
+.DS_Store
+.env
+.env.*
+data/amfi-tracker.json

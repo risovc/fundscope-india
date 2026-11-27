@@ -1,0 +1,335 @@
+#!/usr/bin/env node
+'use strict';
+
+const { spawn } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const URL_TARGET = process.argv[2] || 'http://127.0.0.1:8088/';
+const SHOT_DIR = process.argv[3] || '';
+const CDP_PORT = Number(process.env.CDP_PORT) || 9339;
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function waitForCdp(port) {
+  for (let i = 0; i < 40; i++) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${port}/json/list`);
+      if (r.ok) {
+        const list = await r.json();
+        const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+        if (page) return page.webSocketDebuggerUrl;
+      }
+    } catch (_) {}
+    await sleep(250);
+  }
+  throw new Error(`Chrome CDP did not become ready on port ${port}`);
+}
+
+class CdpClient {
+  constructor(wsUrl) {
+    this.ws = new WebSocket(wsUrl);
+    this.seq = 0;
+    this.pending = new Map();
+    this.errors = [];
+  }
+  async open() {
+    await new Promise((resolve, reject) => {
+      this.ws.addEventListener('open', resolve, { once: true });
+      this.ws.addEventListener('error', reject, { once: true });
+    });
+    this.ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message));
+        else resolve(msg.result);
+      } else if (msg.method === 'Runtime.exceptionThrown') {
+        this.errors.push(`Exception: ${msg.params.exceptionDetails.text}`);
+      } else if (msg.method === 'Console.messageAdded' && msg.params.message.level === 'error') {
+        this.errors.push(`Console error: ${msg.params.message.text}`);
+      }
+    });
+  }
+  send(method, params = {}) {
+    const id = ++this.seq;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async evalJs(expr) {
+    const res = await this.send('Runtime.evaluate', {
+      expression: `(() => { ${expr} })()`,
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    if (res.exceptionDetails) {
+      throw new Error(`JS Eval Error: ${res.exceptionDetails.text} ${JSON.stringify(res.exceptionDetails.exception || {})}`);
+    }
+    return res.result ? res.result.value : undefined;
+  }
+  async setViewport(width, height) {
+    await this.send('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: width < 500,
+    });
+  }
+  async screenshot(outFile) {
+    if (!SHOT_DIR) return;
+    const res = await this.send('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(SHOT_DIR, outFile), Buffer.from(res.data, 'base64'));
+  }
+  close() {
+    try { this.ws.close(); } catch (_) {}
+  }
+}
+
+async function run() {
+  if (SHOT_DIR) fs.mkdirSync(SHOT_DIR, { recursive: true });
+  const tmpProfile = `/tmp/fundscope-cdp-${CDP_PORT}`;
+  const chrome = spawn('/usr/bin/google-chrome', [
+    '--headless=new',
+    '--no-sandbox',
+    '--disable-gpu',
+    `--remote-debugging-port=${CDP_PORT}`,
+    `--user-data-dir=${tmpProfile}`,
+    'about:blank',
+  ], { stdio: 'ignore' });
+
+  let cdp = null;
+  let passed = 0;
+  let failed = 0;
+
+  async function check(name, fn) {
+    try {
+      await fn();
+      passed++;
+      console.log(`  [PASS] ${name}`);
+    } catch (err) {
+      failed++;
+      console.error(`  [FAIL] ${name}: ${err.message}`);
+    }
+  }
+
+  try {
+    const wsUrl = await waitForCdp(CDP_PORT);
+    cdp = new CdpClient(wsUrl);
+    await cdp.open();
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+    await cdp.send('Console.enable');
+    await cdp.setViewport(1440, 1080);
+
+    await cdp.send('Page.navigate', { url: URL_TARGET });
+    await sleep(1200);
+
+    console.log('=== FundScope India v2 Headless Chrome E2E ===');
+
+    await check('Tab 1 (Find My Funds) loads via /api/universe with allocation bar, P10/Median/P90 range & plain-English fund cards', async () => {
+      const info = await cdp.evalJs(`
+        return {
+          origin: window.FundScopeApp.getState().dataOrigin,
+          segs: document.querySelectorAll('#gdAllocBar .alloc-seg').length,
+          projs: document.querySelectorAll('#gdProjectionGrid .proj-tile').length,
+          recFunds: document.querySelectorAll('#gdCategoriesStack .rec-fund-card').length,
+          excluded: document.querySelectorAll('#gdExcludedGrid .excluded-item').length,
+          hasNaN: /\\bNaN\\b/.test(document.getElementById('tab-guide').innerText),
+        };
+      `);
+      if (info.segs < 1) throw new Error('Missing allocation segments');
+      if (info.projs !== 3) throw new Error(`Expected 3 projection tiles, got ${info.projs}`);
+      if (info.recFunds < 3) throw new Error(`Expected >=3 recommended fund cards, got ${info.recFunds}`);
+      if (info.excluded < 1) throw new Error('Expected excluded category explanations');
+      if (info.hasNaN) throw new Error('Found NaN in Tab 1');
+      await cdp.screenshot('v2_01_guide_light.png');
+    });
+
+    await check('Tab 1 interactive wizard: switching to 10Y + High Risk updates blueprint & adds Small/Mid Cap', async () => {
+      const info = await cdp.evalJs(`
+        document.querySelector('#gdHorizonPills [data-years="10"]').click();
+        document.querySelector('#gdRiskGroup [data-risk="high"]').click();
+        const cats = Array.from(document.querySelectorAll('#gdAllocLegend strong')).map(el => el.textContent);
+        const headline = document.getElementById('gdHeadline').textContent;
+        return { cats, headline };
+      `);
+      if (!info.cats.includes('Small Cap') || !info.cats.includes('Mid Cap')) {
+        throw new Error(`Expected Small Cap & Mid Cap for 10Y High Risk, got ${JSON.stringify(info.cats)}`);
+      }
+      await sleep(100);
+      await cdp.screenshot('v2_02_guide_10y_high.png');
+    });
+
+    await check('Tab 1 -> 1-click "Check Historically" jumps to Tab 4 (Fund Backtracker) preloaded', async () => {
+      const info = await cdp.evalJs(`
+        const btn = document.querySelector('#gdCategoriesStack .gd-bt-btn');
+        const code = btn.dataset.code;
+        btn.click();
+        return {
+          code,
+          activeTab: window.FundScopeApp.getState().activeTab,
+          selected: document.getElementById('btFundSelect').value,
+          hasSvg: !!document.querySelector('#btWealthChart svg path'),
+        };
+      `);
+      if (info.activeTab !== 'tab-backtrack' || info.selected !== info.code || !info.hasSvg) {
+        throw new Error(`Backtracker jump failed: ${JSON.stringify(info)}`);
+      }
+    });
+
+    await check('Tab 2 (Compare & Screen): scatter SVG, custom weights, & handoff to Strategy Lab', async () => {
+      const info = await cdp.evalJs(`
+        window.FundScopeApp.switchTab('tab-screener');
+        window.FundScopeApp.applyWeightPreset('quality');
+        return {
+          rows: document.querySelectorAll('#screenerTbody tr').length,
+          hasSvg: !!document.querySelector('#screenerScatterChart svg'),
+          hasNaN: /\\bNaN\\b/.test(document.getElementById('tab-screener').innerText),
+        };
+      `);
+      if (info.rows < 5 || !info.hasSvg || info.hasNaN) throw new Error(`Tab 2 check failed: ${JSON.stringify(info)}`);
+    });
+
+    await check('Tab 3 (Test Strategies): plain-English verdict, 8 strategies, equity curve & Rank IC SVG', async () => {
+      const info = await cdp.evalJs(`
+        document.getElementById('btnSendRuleToBacktest').click();
+        return {
+          plainLen: document.getElementById('wfPlainSummary').innerText.length,
+          rows: document.querySelectorAll('#wfLeaderboardTbody tr').length,
+          eqSvg: !!document.querySelector('#wfEquityChart svg path'),
+          icSvg: !!document.querySelector('#wfSignalIcChart svg rect'),
+          hasNaN: /\\bNaN\\b/.test(document.getElementById('tab-backtest').innerText),
+        };
+      `);
+      if (info.plainLen < 40 || info.rows !== 8 || !info.eqSvg || !info.icSvg || info.hasNaN) {
+        throw new Error(`Tab 3 check failed: ${JSON.stringify(info)}`);
+      }
+    });
+
+    await check('Tab 5 (How It Works): explains 4-step fund selection, scoring weights, Indian taxes & glossary with zero hosting jargon', async () => {
+      const info = await cdp.evalJs(`
+        window.FundScopeApp.switchTab('tab-method');
+        const txt = document.getElementById('tab-method').innerText;
+        return {
+          steps: document.querySelectorAll('#tab-method .method-step').length,
+          gloss: document.querySelectorAll('#tab-method .gloss-item').length,
+          hasInfraLeak: /Cloudflare R2|wrangler|sync_amfi|GitHub Actions/i.test(txt),
+        };
+      `);
+      if (info.steps !== 4 || info.gloss < 6 || info.hasInfraLeak) {
+        throw new Error(`Tab 5 check failed: ${JSON.stringify(info)}`);
+      }
+      await sleep(100);
+      await cdp.screenshot('v2_04_how_it_works.png');
+    });
+
+    await check('Dark Theme on Tab 1 (Find My Funds) renders cleanly', async () => {
+      await cdp.evalJs(`
+        document.getElementById('btnThemeToggle').click();
+        window.FundScopeApp.switchTab('tab-guide');
+      `);
+      await sleep(150);
+      await cdp.screenshot('v2_03_guide_dark.png');
+    });
+
+    await check('Zero horizontal overflow at Desktop (1440px) & Mobile (390px) across all 5 tabs', async () => {
+      for (const vp of [{ w: 1440, h: 900 }, { w: 390, h: 844 }]) {
+        await cdp.setViewport(vp.w, vp.h);
+        await sleep(120);
+        for (const tab of ['tab-guide', 'tab-screener', 'tab-backtest', 'tab-backtrack', 'tab-method']) {
+          const ov = await cdp.evalJs(`
+            window.FundScopeApp.switchTab('${tab}');
+            return {
+              scrollW: document.documentElement.scrollWidth,
+              clientW: document.documentElement.clientWidth,
+            };
+          `);
+          if (ov.scrollW > ov.clientW + 2) {
+            throw new Error(`Overflow on ${tab} at ${vp.w}px: scrollWidth=${ov.scrollW} > clientWidth=${ov.clientW}`);
+          }
+        }
+      }
+    });
+
+    await check('Tab 1 shows the growth range chart and beat dots, and writes the plan into the page address', async () => {
+      await cdp.setViewport(1440, 1080);
+      const info = await cdp.evalJs(`
+        document.getElementById('btnThemeToggle').click();
+        window.FundScopeApp.switchTab('tab-guide');
+        document.querySelector('#gdHorizonPills [data-years="7"]').click();
+        document.getElementById('gdGrowthChart').scrollIntoView({ block: 'center' });
+        return {
+          band: !!document.querySelector('#gdGrowthChart svg polygon'),
+          lines: document.querySelectorAll('#gdGrowthChart svg path').length,
+          dots: document.querySelectorAll('#gdCategoriesStack .beat-dots').length,
+          hash: window.location.hash,
+          hasNaN: /\\bNaN\\b/.test(document.getElementById('tab-guide').innerText),
+        };
+      `);
+      if (!info.band || info.lines !== 2 || info.dots < 1 || !info.hash.includes('y=7') || info.hasNaN) {
+        throw new Error(`Growth chart check failed: ${JSON.stringify(info)}`);
+      }
+      await sleep(150);
+      await cdp.screenshot('v3_01_growth_range.png');
+    });
+
+    await check('Backtracker shows rolling 3-year returns, fund versus benchmark, in percent', async () => {
+      const info = await cdp.evalJs(`
+        window.FundScopeApp.switchTab('tab-backtrack');
+        const sel = document.getElementById('btFundSelect');
+        sel.value = 'FC_ACT_05';
+        sel.dispatchEvent(new Event('change'));
+        document.getElementById('btRollingChart').scrollIntoView({ block: 'center' });
+        return {
+          paths: document.querySelectorAll('#btRollingChart svg path').length,
+          legend: document.querySelector('#btRollingChart .chart-legend').innerText,
+        };
+      `);
+      if (info.paths !== 2 || !/%/.test(info.legend) || /NaN|₹/.test(info.legend)) {
+        throw new Error(`Rolling chart check failed: ${JSON.stringify(info)}`);
+      }
+      await sleep(150);
+      await cdp.screenshot('v3_02_rolling_returns.png');
+    });
+
+    await check('Opening a shared plan link restores the same four answers', async () => {
+      await cdp.send('Page.navigate', { url: 'about:blank' });
+      await sleep(200);
+      await cdp.send('Page.navigate', { url: `${URL_TARGET}#y=3&m=lumpsum&a=250000&r=low&t=20` });
+      await sleep(1200);
+      const info = await cdp.evalJs(`
+        return {
+          y: document.getElementById('gdYears').value,
+          m: document.getElementById('gdMode').value,
+          a: document.getElementById('gdAmount').value,
+          t: document.getElementById('gdTaxSlab').value,
+          r: document.querySelector('#gdRiskGroup .risk-opt.active').dataset.risk,
+          invested: document.getElementById('gdInvestedMeta').textContent,
+        };
+      `);
+      if (info.y !== '3' || info.m !== 'lumpsum' || info.a !== '250000' || info.t !== '20' || info.r !== 'low' || !info.invested.includes('2,50,000')) {
+        throw new Error(`Plan link restore failed: ${JSON.stringify(info)}`);
+      }
+    });
+
+    await check('Zero console errors or uncaught JS exceptions', async () => {
+      if (cdp.errors.length) throw new Error(cdp.errors.join(' | '));
+    });
+
+    console.log(`\nE2E Summary: ${passed} passed, ${failed} failed.`);
+  } finally {
+    if (cdp) cdp.close();
+    chrome.kill('SIGKILL');
+  }
+  process.exit(failed > 0 ? 1 : 0);
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FundScope India — Mutual Fund Selection &amp; Empirical Backtesting</title>
+  <meta name="description" content="Independent Indian Mutual Fund research document and interactive backtesting tool: horizon-based category matching, resilience scoring, no-lookahead walk-forward testing, and past-pick auditing." />
+  <link rel="canonical" href="https://invest.chakrabortty.in/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="FundScope India" />
+  <meta property="og:url" content="https://invest.chakrabortty.in/" />
+  <meta property="og:title" content="FundScope India — Mutual Fund Selection &amp; Empirical Backtesting" />
+  <meta property="og:description" content="Plain-English Indian Mutual Fund category blueprint, resilience scoring, no-lookahead walk-forward backtesting with Indian STCG/LTCG taxes, and past-pick auditing." />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="FundScope India — Mutual Fund Selection &amp; Empirical Backtesting" />
+  <meta name="twitter:description" content="Plain-English Indian Mutual Fund category blueprint, resilience scoring, walk-forward backtesting, and past-pick auditing." />
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "FundScope India",
+      "url": "https://invest.chakrabortty.in/",
+      "applicationCategory": "FinanceApplication",
+      "operatingSystem": "Any",
+      "description": "Independent Indian Mutual Fund research and walk-forward backtesting workbench with horizon-based category matching, Indian FIFO tax modeling, and past-pick auditing."
+    }
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Single-Row Minimal Swiss Top Bar -->
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand-breadcrumb">
+        <span class="brand-mark" aria-hidden="true">F</span>
+        <span class="brand-name">FundScope</span>
+        <span class="crumb-sep" aria-hidden="true">/</span>
+        <span id="navBreadcrumb" class="crumb-section">FIND MY FUNDS</span>
+      </div>
+
+      <nav id="workflowBar" class="top-nav" aria-label="Research Sections">
+        <button class="tab-btn active" data-tab="tab-guide" data-crumb="FIND MY FUNDS" type="button">Find My Funds</button>
+        <button class="tab-btn" data-tab="tab-screener" data-crumb="COMPARE &amp; SCREEN" type="button">Compare</button>
+        <button class="tab-btn" data-tab="tab-backtest" data-crumb="TEST STRATEGIES" type="button">Strategies</button>
+        <button class="tab-btn" data-tab="tab-backtrack" data-crumb="PAST PICK AUDIT" type="button">Backtracker</button>
+        <button class="tab-btn" data-tab="tab-method" data-crumb="METHODOLOGY" type="button">How It Works</button>
+      </nav>
+
+      <div class="header-utilities">
+        <button id="btnOpenImport" class="util-link" type="button">Import</button>
+        <button id="btnExportReport" class="util-link" type="button">Export</button>
+        <button id="btnThemeToggle" class="util-icon" type="button" aria-label="Toggle dark mode" title="Toggle paper / ink dark mode">◐</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Subtle Provenance Hairline Strip -->
+  <div id="provenanceBanner" class="provenance-strip" role="region" aria-label="Dataset Provenance">
+    <div class="provenance-inner">
+      <span id="provenanceText">Loading research dataset metadata…</span>
+      <button id="btnCloseBanner" class="banner-close" type="button" aria-label="Dismiss note">×</button>
+    </div>
+  </div>
+
+  <main class="main-container">
+    <!-- ==================== TAB 1: FIND MY FUNDS (PLAIN-ENGLISH GUIDE) ==================== -->
+    <section id="tab-guide" class="tab-pane active">
+      <header class="doc-hero">
+        <div class="eyebrow-row">
+          <span class="status-pill"><span class="status-dot"></span>MUTUAL FUND RESEARCH · INDIA</span>
+          <span id="dataModeBadge" class="meta-tag">LOADING DATASET…</span>
+        </div>
+        <h1 class="doc-title">Find the right mutual fund <em>categories &amp; funds</em> for your goal</h1>
+        <p class="pane-lead">Past #1 returns rarely repeat. Matching your holding horizon, keeping Direct-plan fees low, and selecting funds that cushion market crashes gives you the highest historical odds. Specify your parameters below.</p>
+      </header>
+
+      <!-- Guided 4-Parameter Specification Panel -->
+      <div class="card wizard-card">
+        <div class="wizard-grid">
+          <div class="field">
+            <label for="gdYears">01 · HOLDING TIMEFRAME — <strong id="gdYearsLabel" class="accent-text">5 Years</strong></label>
+            <div class="quick-pills" id="gdHorizonPills">
+              <button type="button" class="pill-btn" data-years="0.5">&lt; 1 Yr</button>
+              <button type="button" class="pill-btn" data-years="2">2 Yrs</button>
+              <button type="button" class="pill-btn active" data-years="5">5 Yrs</button>
+              <button type="button" class="pill-btn" data-years="7">7 Yrs</button>
+              <button type="button" class="pill-btn" data-years="10">10+ Yrs</button>
+            </div>
+            <input id="gdYears" type="range" min="0.5" max="12" step="0.5" value="5" />
+            <div class="range-ticks"><span>6M</span><span>2Y</span><span>5Y</span><span>8Y</span><span>12Y</span></div>
+          </div>
+
+          <div class="field">
+            <label for="gdAmount" id="gdAmountLabel">02 · INVESTMENT SCHEDULE &amp; AMOUNT (₹)</label>
+            <div class="inline-pair">
+              <select id="gdMode" aria-label="Investment mode">
+                <option value="sip" selected>Monthly SIP</option>
+                <option value="lumpsum">One-Time Lump Sum</option>
+              </select>
+              <input id="gdAmount" type="number" min="1000" step="1000" value="15000" aria-label="Investment amount in rupees" />
+            </div>
+            <span class="field-help">Computes exact ₹ allocation split and historical post-tax outcome range.</span>
+          </div>
+
+          <div class="field">
+            <label>03 · DRAWDOWN COMFORT (IF MARKETS DROP 30%)</label>
+            <div class="risk-cards" id="gdRiskGroup" role="radiogroup" aria-label="Risk comfort">
+              <button type="button" class="risk-opt" data-risk="low">
+                <strong>Stay Safe</strong>
+                <span>Prioritize smaller drops</span>
+              </button>
+              <button type="button" class="risk-opt active" data-risk="moderate">
+                <strong>Balanced</strong>
+                <span>Hold through volatility</span>
+              </button>
+              <button type="button" class="risk-opt" data-risk="high">
+                <strong>Growth</strong>
+                <span>Stay invested or add more</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="gdTaxSlab">04 · MARGINAL INCOME TAX BRACKET</label>
+            <select id="gdTaxSlab">
+              <option value="0">0% – 10% (Lower bracket)</option>
+              <option value="20">20% Slab</option>
+              <option value="30" selected>30% Slab (Highest)</option>
+            </select>
+            <span class="field-help">Evaluates slab-taxed Debt vs. equity-taxed Arbitrage &amp; Hybrids automatically.</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Recommended Category Blueprint -->
+      <div class="card blueprint-card">
+        <div class="blueprint-top-row">
+          <div class="eyebrow-inline"><span class="status-dot"></span>RECOMMENDED CATEGORY BLUEPRINT</div>
+          <button id="btnCopyPlanLink" class="btn btn-secondary btn-sm" type="button">Copy link to this plan</button>
+        </div>
+        <h2 id="gdHeadline" class="section-serif">Loading recommendation…</h2>
+        <p id="gdSummary" class="blueprint-summary"></p>
+
+        <div id="gdAllocBar" class="alloc-bar" aria-label="Recommended category split"></div>
+        <div id="gdAllocLegend" class="alloc-legend"></div>
+
+        <!-- Realistic Historical Outcome Spec Grid -->
+        <div class="range-section">
+          <div class="range-head">
+            <span class="eyebrow-inline">HISTORICAL POST-TAX OUTCOME RANGE (NOT A GUARANTEE)</span>
+            <span id="gdInvestedMeta" class="meta-tag"></span>
+          </div>
+          <div id="gdProjectionGrid" class="projection-grid"></div>
+          <div class="growth-chart-block">
+            <span class="eyebrow-inline">HOW THE VALUE MOVED ALONG THE WAY (BEFORE TAX ON EXIT)</span>
+            <div id="gdGrowthChart" class="chart-wrap"></div>
+            <p class="micro-note">The shaded band shows where 8 in 10 historical periods stood, month by month. The three figures above are after tax on exit, so they sit a little below the right-hand edge of this chart.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Shortlisted Funds Per Recommended Category -->
+      <div class="section-divider-head">
+        <div class="eyebrow-inline">SHORTLISTED FUNDS BY CATEGORY</div>
+        <h2 class="section-serif">Funds best positioned by <em>resilience &amp; cost</em></h2>
+        <p class="pane-lead">No fund is guaranteed to rank #1 next year. Each recommended category pairs one <strong>low-cost Direct Index anchor</strong> with the <strong>most resilient active schemes</strong> ranked by rolling consistency, crash cushion, and fees.</p>
+      </div>
+      <div id="gdCategoriesStack" class="guide-categories-stack"></div>
+
+      <!-- Excluded Categories -->
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <div class="eyebrow-inline">RISK GUARDRAILS</div>
+            <h3>Categories intentionally excluded for this timeframe</h3>
+          </div>
+          <span class="meta-tag">LOSS-AVOIDANCE FILTER</span>
+        </div>
+        <div id="gdExcludedGrid" class="excluded-grid"></div>
+      </div>
+
+      <!-- Collapsible All-7-Categories Horizon Comparison -->
+      <details class="card details-card">
+        <summary class="details-summary">
+          <span>Full 7-Category Historical Horizon Matrix (Loss Probabilities &amp; Max Drawdowns)</span>
+          <span class="meta-tag">EXPAND MATRIX ↓</span>
+        </summary>
+        <div id="horizonCardsGrid" class="horizon-grid" style="margin-top:16px;"></div>
+      </details>
+    </section>
+
+    <!-- ==================== TAB 2: COMPARE & SCREEN ==================== -->
+    <section id="tab-screener" class="tab-pane">
+      <header class="doc-hero">
+        <div class="eyebrow-row">
+          <span class="status-pill"><span class="status-dot"></span>SECTION 02 · SCREENER &amp; WEIGHT STUDIO</span>
+          <span class="meta-tag">DIRECT-GROWTH UNIVERSE</span>
+        </div>
+        <h2 class="doc-title">Compare funds by <em>process quality</em>, not trailing hype</h2>
+        <p class="pane-lead">Inspect rolling 3-year benchmark consistency, crash drawdown behavior, closet-indexing (R²), and fund size across any category. Adjust factor weights below and send your rule straight to out-of-sample testing.</p>
+        <div class="hero-actions">
+          <button id="btnSendRuleToBacktest" class="btn btn-primary" type="button">Test Custom Rule Out-of-Sample →</button>
+        </div>
+      </header>
+
+      <div class="two-col-layout">
+        <div class="card">
+          <div class="card-head">
+            <h3>Universe Filter</h3>
+            <span class="meta-tag">SEBI CLASSIFICATION</span>
+          </div>
+          <div class="control-grid cols-2">
+            <div class="field">
+              <label for="scrCategory">SEBI CATEGORY</label>
+              <select id="scrCategory"></select>
+            </div>
+            <div class="field">
+              <label for="scrSortBy">SORT TABLE BY</label>
+              <select id="scrSortBy">
+                <option value="customScore" selected>Custom Rule Score</option>
+                <option value="roll3Beat">Rolling 3Y Beat Rate (%)</option>
+                <option value="downsideCapture">Lowest Downside Capture</option>
+                <option value="sortino">Sortino Ratio (Rf 6.5%)</option>
+                <option value="trail3Y">Trailing 3Y CAGR (Naive)</option>
+                <option value="ter">Lowest Expense Ratio (TER)</option>
+              </select>
+            </div>
+          </div>
+          <div class="toggle-row">
+            <label class="checkbox-label">
+              <input id="scrShowDead" type="checkbox" checked />
+              <span>Include merged / closed schemes (when present in dataset)</span>
+            </label>
+          </div>
+          <div id="scrCategoryNote" class="micro-note"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Custom Rule Weights</h3>
+            <div class="preset-chips">
+              <button class="chip-btn" data-preset="quality" type="button">Quality</button>
+              <button class="chip-btn" data-preset="chaser" type="button">Return Chaser</button>
+              <button class="chip-btn" data-preset="defensive" type="button">Defensive</button>
+            </div>
+          </div>
+          <div class="weights-grid">
+            <div class="weight-item">
+              <label for="wRollBeat">ROLLING 3Y CONSISTENCY <span id="wRollBeatVal" class="mono">35%</span></label>
+              <input id="wRollBeat" type="range" min="0" max="100" step="5" value="35" />
+            </div>
+            <div class="weight-item">
+              <label for="wDownCap">LOW DOWNSIDE CAPTURE <span id="wDownCapVal" class="mono">25%</span></label>
+              <input id="wDownCap" type="range" min="0" max="100" step="5" value="25" />
+            </div>
+            <div class="weight-item">
+              <label for="wSortino">SORTINO RATIO <span id="wSortinoVal" class="mono">20%</span></label>
+              <input id="wSortino" type="range" min="0" max="100" step="5" value="20" />
+            </div>
+            <div class="weight-item">
+              <label for="wTer">LOW EXPENSE (TER) <span id="wTerVal" class="mono">15%</span></label>
+              <input id="wTer" type="range" min="0" max="100" step="5" value="15" />
+            </div>
+            <div class="weight-item">
+              <label for="wTrail3Y">TRAILING 3Y RETURN <span id="wTrail3YVal" class="mono">5%</span></label>
+              <input id="wTrail3Y" type="range" min="0" max="100" step="5" value="5" />
+            </div>
+            <div class="weight-item">
+              <label for="wLowVol">LOW VOLATILITY / DD <span id="wLowVolVal" class="mono">0%</span></label>
+              <input id="wLowVol" type="range" min="0" max="100" step="5" value="0" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>Process Map: Crash Loss vs. Rolling 3Y Median Return</h3>
+          <span class="meta-tag">TOP-LEFT = LOWER CRASH FALL + HIGHER STEADY RETURN</span>
+        </div>
+        <div id="screenerScatterChart" class="chart-wrap"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>Category Scheme Ledger</h3>
+          <span id="scrSummaryCount" class="meta-tag"></span>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table" id="screenerTable">
+            <thead>
+              <tr>
+                <th>Scheme &amp; Mandate</th>
+                <th class="num" title="Weighted 0-100 score from your Custom Rule sliders above">Score</th>
+                <th class="num" title="Annual fund fee (Direct plan). 0.50% = Rs 500/yr per Rs 1 Lakh invested">TER</th>
+                <th class="num" title="% of all historical 3-year rolling periods where this fund beat its TRI benchmark">Roll 3Y Beat</th>
+                <th class="num" title="Worst annualized return over any 3-year stretch in the fund's history">Worst 3Y</th>
+                <th class="num" title="How much the fund fell when its benchmark fell. Under 90% = strong crash cushion">Down Cap.</th>
+                <th class="num" title="Return earned per unit of downside volatility above a 6.5% safe FD rate. Higher is better">Sortino</th>
+                <th class="num" title="Deepest peak-to-bottom percentage fall endured by investors">Max DD</th>
+                <th class="num" title="How closely the fund mirrors its index (0 to 1). Over 0.94 with high TER = Closet Indexer">R² vs TRI</th>
+                <th class="num" title="Point-to-point return over the last 3 years (use with caution — heavily timing-dependent)">Trail 3Y</th>
+                <th>Flags</th>
+                <th>Audit</th>
+              </tr>
+            </thead>
+            <tbody id="screenerTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: TEST STRATEGIES (WALK-FORWARD LAB) ==================== -->
+    <section id="tab-backtest" class="tab-pane">
+      <header class="doc-hero">
+        <div class="eyebrow-row">
+          <span class="status-pill"><span class="status-dot"></span>SECTION 03 · WALK-FORWARD VALIDATION</span>
+          <span class="meta-tag">ZERO LOOK-AHEAD · FIFO INDIAN TAX</span>
+        </div>
+        <h2 class="doc-title">Test selection rules <em>out-of-sample</em> across history</h2>
+        <p class="pane-lead">Evaluates every selection rule on every historical quarterly start date using strictly pre-decision data — deducting Indian STCG/LTCG taxes, exit loads, and including any merged or closed schemes tracked in the dataset.</p>
+      </header>
+
+      <div class="card control-card">
+        <div class="control-grid cols-4">
+          <div class="field">
+            <label for="wfCategory">CATEGORY</label>
+            <select id="wfCategory"></select>
+          </div>
+          <div class="field">
+            <label for="wfHorizon">HOLDING HORIZON</label>
+            <select id="wfHorizon">
+              <option value="1">1 Year</option>
+              <option value="3">3 Years</option>
+              <option value="5" selected>5 Years</option>
+              <option value="7">7 Years</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="wfMode">INVESTMENT MODE</label>
+            <select id="wfMode">
+              <option value="sip" selected>Monthly SIP</option>
+              <option value="lumpsum">One-Time Lump Sum</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="wfAmount" id="wfAmountLabel">MONTHLY SIP (₹)</label>
+            <input id="wfAmount" type="number" min="1000" step="1000" value="10000" />
+          </div>
+          <div class="field">
+            <label for="wfTopN">TOP-N SELECTED</label>
+            <select id="wfTopN">
+              <option value="1">Top 1 (Concentrated)</option>
+              <option value="2" selected>Top 2 (Balanced)</option>
+              <option value="3">Top 3 (Diversified)</option>
+              <option value="4">Top 4 (Broad)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="wfRebal">REBALANCING</label>
+            <select id="wfRebal">
+              <option value="0" selected>Buy &amp; Hold (0 churn)</option>
+              <option value="12">Annual Re-Rank &amp; Switch</option>
+              <option value="24">Biennial Re-Rank</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="wfTaxSlab">TAX SLAB</label>
+            <select id="wfTaxSlab">
+              <option value="0">0%</option>
+              <option value="10">10%</option>
+              <option value="20">20%</option>
+              <option value="30" selected>30%</option>
+            </select>
+          </div>
+          <div class="field field-checks">
+            <label class="checkbox-label">
+              <input id="wfApplyTaxes" type="checkbox" checked />
+              <span>Indian STCG/LTCG &amp; Exit Load</span>
+            </label>
+            <label class="checkbox-label">
+              <input id="wfIncludeDead" type="checkbox" checked />
+              <span>Include Dead/Merged Funds</span>
+            </label>
+          </div>
+        </div>
+        <div id="wfPlainSummary" class="insight-callout"></div>
+      </div>
+
+      <!-- Spec Grid KPIs -->
+      <div id="wfVerdictBanner" class="verdict-grid"></div>
+
+      <!-- Leaderboard Table -->
+      <div class="card">
+        <div class="card-head">
+          <h3>Out-of-Sample Strategy Leaderboard</h3>
+          <span id="wfCohortMeta" class="meta-tag"></span>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Selection Rule</th>
+                <th class="num">Median Net XIRR</th>
+                <th class="num">Beat Index %</th>
+                <th class="num">Worst Cohort</th>
+                <th class="num">Avg Max DD</th>
+                <th class="num">Tax + Load Drag</th>
+                <th class="num">Switches</th>
+                <th class="num">Median Net Wealth</th>
+              </tr>
+            </thead>
+            <tbody id="wfLeaderboardTbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="two-col-layout">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h3>Cohort Wealth Trajectory</h3>
+              <span class="meta-tag">SELECT ANY HISTORICAL ENTRY DATE</span>
+            </div>
+            <select id="wfCohortSelect" class="compact-select" aria-label="Select historical cohort"></select>
+          </div>
+          <div id="wfEquityChart" class="chart-wrap"></div>
+          <div id="wfCohortPicks" class="micro-note"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h3>Predictive Power Matrix (Rank IC)</h3>
+              <span class="meta-tag">WHICH SIGNALS PREDICTED FUTURE RESULTS</span>
+            </div>
+          </div>
+          <div id="wfSignalIcChart" class="chart-wrap"></div>
+          <p class="micro-note"><strong>Reading Rank IC:</strong> Bars pointing <strong>right</strong> mean picking funds with that trait genuinely improved future returns or reduced crash falls. Bars pointing <strong>left</strong> mean chasing that metric mean-reverted.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: CHECK A PAST FUND (BACKTRACKER) ==================== -->
+    <section id="tab-backtrack" class="tab-pane">
+      <header class="doc-hero">
+        <div class="eyebrow-row">
+          <span class="status-pill"><span class="status-dot"></span>SECTION 04 · FORENSIC PAST-PICK AUDIT</span>
+          <span class="meta-tag">ENTRY SNAPSHOT VS. REALIZED WEALTH</span>
+        </div>
+        <h2 class="doc-title">Backtrack any fund from its <em>historical entry date</em></h2>
+        <p class="pane-lead">Inspect what was visible on day 1, how your SIP or lump sum actually compounded net of tax against its Direct TRI index, year-by-year peer quartile drift, and whether a rule-based exit trigger would have helped.</p>
+      </header>
+
+      <div class="card control-card">
+        <div class="control-grid cols-4">
+          <div class="field span-2">
+            <label for="btFundSelect">MUTUAL FUND SCHEME</label>
+            <select id="btFundSelect"></select>
+          </div>
+          <div class="field">
+            <label for="btEntryDate">ENTRY DATE</label>
+            <select id="btEntryDate"></select>
+          </div>
+          <div class="field">
+            <label for="btMode">INVESTMENT MODE</label>
+            <select id="btMode">
+              <option value="sip" selected>Monthly SIP</option>
+              <option value="lumpsum">One-Time Lump Sum</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="btAmount" id="btAmountLabel">MONTHLY SIP (₹)</label>
+            <input id="btAmount" type="number" min="1000" step="1000" value="15000" />
+          </div>
+          <div class="field">
+            <label for="btTriggerAlpha">EXIT RULE (3Y ALPHA &lt; X% FOR 4 QTRS)</label>
+            <select id="btTriggerAlpha">
+              <option value="-0.5">-0.5% / yr (Strict)</option>
+              <option value="-1.5" selected>-1.5% / yr (Balanced)</option>
+              <option value="-3.0">-3.0% / yr (Patient)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="btTaxSlab">TAX SLAB</label>
+            <select id="btTaxSlab">
+              <option value="0">0%</option>
+              <option value="10">10%</option>
+              <option value="20">20%</option>
+              <option value="30" selected>30%</option>
+            </select>
+          </div>
+          <div class="field field-checks">
+            <label class="checkbox-label">
+              <input id="btApplyTaxes" type="checkbox" checked />
+              <span>Deduct Indian Taxes &amp; Exit Load</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div id="btKpiGrid" class="kpi-grid"></div>
+
+      <div class="two-col-layout">
+        <div class="card">
+          <div class="card-head">
+            <h3>Visible at Entry <span id="btEntryDateBadge" class="mono"></span></h3>
+            <span class="meta-tag">STRICTLY PRE-ENTRY DATA</span>
+          </div>
+          <div id="btEntrySnapshot"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Hold vs. Objective Exit Trigger</h3>
+            <span class="meta-tag">NET OF SWITCHING TAX</span>
+          </div>
+          <div id="btTriggerVerdict"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>Out-of-Sample Wealth Trajectory (₹)</h3>
+          <span class="meta-tag">HOLD VS. DIRECT INDEX VS. EXIT TRIGGER</span>
+        </div>
+        <div id="btWealthChart" class="chart-wrap"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>Rolling 3-Year Returns: Fund vs. Benchmark</h3>
+          <span class="meta-tag">EVERY 3-YEAR STRETCH IN THE FUND'S HISTORY</span>
+        </div>
+        <div id="btRollingChart" class="chart-wrap"></div>
+        <p class="micro-note">Each point is the yearly return over the three years ending that month. A fund whose line stays above the benchmark line most of the time has a high beat rate.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>Calendar-Year Peer Quartile Persistence</h3>
+          <span class="meta-tag">Q1 = TOP 25% · Q4 = BOTTOM 25%</span>
+        </div>
+        <div id="btQuartileStrip" class="quartile-strip"></div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 5: HOW SUGGESTIONS WORK (METHODOLOGY & TAX GUIDE) ==================== -->
+    <section id="tab-method" class="tab-pane">
+      <header class="doc-hero">
+        <div class="eyebrow-row">
+          <span class="status-pill"><span class="status-dot"></span>SECTION 05 · METHODOLOGY SPECIFICATION</span>
+          <span class="meta-tag">POST-BUDGET 2024 INDIAN TAX RULES</span>
+        </div>
+        <h2 class="doc-title">How fund <em>suggestions &amp; scores</em> actually work</h2>
+        <p class="pane-lead">Complete transparency into how FundScope narrows hundreds of Indian mutual funds into a category blueprint and shortlist — why we ignore 1-year return hype, what each score measures, and how taxes affect take-home wealth.</p>
+      </header>
+
+      <!-- 4-Step Pipeline -->
+      <div class="card">
+        <div class="card-head">
+          <h3>Our 4-Step Fund Selection Process</h3>
+          <span class="meta-tag">ZERO BLACK BOX · DETERMINISTIC RULES</span>
+        </div>
+        <div class="method-steps-grid">
+          <div class="method-step">
+            <span class="step-pill">STEP 01</span>
+            <h4>Match Timeframe &amp; Risk First</h4>
+            <p>Your holding period drives ~80% of the outcome. Before evaluating any fund, we filter SEBI categories by historical loss probability over your exact horizon and crash comfort — excluding Small/Mid Caps for short goals.</p>
+          </div>
+          <div class="method-step">
+            <span class="step-pill">STEP 02</span>
+            <h4>Eliminate Structural Traps</h4>
+            <p>We evaluate strictly <strong>Direct Plan – Growth</strong> schemes (avoiding 0.6–1.2%/yr distributor commission drag), automatically flag <strong>Closet Indexers</strong> (high fee, index-like behavior), and warn on bloated Small/Mid Cap AUM.</p>
+          </div>
+          <div class="method-step">
+            <span class="step-pill">STEP 03</span>
+            <h4>Score Persistent Traits</h4>
+            <p>Instead of chasing last year's #1 winner (which often mean-reverts), we rank active funds by <strong>rolling consistency</strong>, <strong>crash resilience</strong>, <strong>downside-adjusted return</strong>, and <strong>low fees</strong> — always pairing a Direct Index anchor.</p>
+          </div>
+          <div class="method-step">
+            <span class="step-pill">STEP 04</span>
+            <h4>Show Ranges &amp; Enable Verification</h4>
+            <p>Rather than promising one rosy figure, we simulate your SIP/Lump Sum across every historical stretch to show <strong>Unlucky / Typical / Strong</strong> post-tax outcomes — and Tabs 3 &amp; 4 verify every rule out-of-sample.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Exact Scoring Weights & Indian Tax Rules -->
+      <div class="two-col-layout">
+        <div class="card prose-card">
+          <div class="card-head">
+            <h3>Exact Resilience Score Formula (0–100)</h3>
+            <span class="meta-tag">CUSTOMIZABLE IN TAB 02</span>
+          </div>
+          <p class="micro-note" style="margin-top:0; margin-bottom:12px;">Used in <strong>Find My Funds</strong> to rank eligible active schemes inside each category:</p>
+
+          <div class="formula-block">
+            <div class="formula-title">EQUITY &amp; HYBRID CATEGORIES (LARGE, FLEXI, MID, SMALL, BAF)</div>
+            <div class="formula-bars">
+              <div class="f-row"><span>Rolling 3Y Consistency (Beat Rate + Worst 3Y)</span><strong class="mono">35%</strong></div>
+              <div class="f-row"><span>Crash Cushion (Low Downside Capture)</span><strong class="mono">30%</strong></div>
+              <div class="f-row"><span>Downside-Adjusted Return (Sortino vs 6.5% FD)</span><strong class="mono">20%</strong></div>
+              <div class="f-row"><span>Low Annual Direct Fee (TER)</span><strong class="mono">15%</strong></div>
+              <div class="f-row muted-row"><span>Trailing 1Y / 3Y Return Leaderboard Hype</span><strong class="mono">0%</strong></div>
+            </div>
+          </div>
+
+          <div class="formula-block" style="margin-top:12px;">
+            <div class="formula-title">DEBT &amp; SHORT-TERM PARKING (LIQUID, ARBITRAGE, SHORT DEBT)</div>
+            <div class="formula-bars">
+              <div class="f-row"><span>Low Annual Direct Fee (TER)</span><strong class="mono">35%</strong></div>
+              <div class="f-row"><span>Rolling Stability &amp; Zero-Loss Consistency</span><strong class="mono">20%</strong></div>
+              <div class="f-row"><span>Risk-Adjusted Yield (Sortino)</span><strong class="mono">20%</strong></div>
+              <div class="f-row"><span>Downside Protection &amp; Low Volatility</span><strong class="mono">25%</strong></div>
+            </div>
+            <p class="micro-note"><strong>Tax-Aware Rule:</strong> For investors in the 20%–30% tax bracket with &lt;1–2 year goals, Equity-taxed <strong>Arbitrage funds</strong> are prioritized ahead of slab-taxed Liquid/Debt funds.</p>
+          </div>
+        </div>
+
+        <div class="card prose-card">
+          <div class="card-head">
+            <h3>Indian Mutual Fund Tax &amp; Exit-Load Rules</h3>
+            <span class="meta-tag">FIFO LOT ACCOUNTING</span>
+          </div>
+          <p class="micro-note" style="margin-top:0; margin-bottom:12px;">Every SIP installment is tracked individually on a <strong>First-In, First-Out (FIFO)</strong> basis using post-Budget 2024 rules:</p>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Fund Type</th>
+                  <th>Held &lt; 12 Months</th>
+                  <th>Held ≥ 12 Months</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Equity, BAF &amp; Arbitrage</strong><br/><span class="fund-cell-sub">≥65% domestic equity</span></td>
+                  <td><strong>20% STCG</strong><br/><span class="fund-cell-sub">+ ~1% exit load (if applicable)</span></td>
+                  <td><strong>12.5% LTCG</strong><br/><span class="fund-cell-sub">First ₹1,25,000 gain/FY exempt</span></td>
+                </tr>
+                <tr>
+                  <td><strong>Debt &amp; Liquid Funds</strong><br/><span class="fund-cell-sub">Short Duration, Corp Bond, Liquid</span></td>
+                  <td><strong>Your Tax Slab</strong><br/><span class="fund-cell-sub">0% / 10% / 20% / 30%</span></td>
+                  <td><strong>Your Tax Slab</strong><br/><span class="fund-cell-sub">No indexation or LTCG concession</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <h4 class="sub-serif">Anti-Bias Guarantees</h4>
+          <ul class="clean-list">
+            <li><strong>Zero Look-Ahead Bias:</strong> On every past test date, the engine reads strictly NAVs available on or before that date — never future prices.</li>
+            <li><strong>Survivorship Awareness:</strong> Once tracked, schemes that merge or close are kept going forward rather than dropped. Schemes closed before live tracking began are not yet backfilled, so historical active-fund averages may skew slightly optimistic.</li>
+            <li><strong>Dividend-Adjusted Benchmarks (TRI):</strong> Funds are always compared against Total Return Indices (TRI), not dividend-excluding Price Indices.</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Plain-English Glossary -->
+      <div class="card">
+        <div class="card-head">
+          <h3>Plain-English Metric Glossary</h3>
+          <span class="meta-tag">EVERYDAY DEFINITIONS</span>
+        </div>
+        <div class="glossary-grid">
+          <div class="gloss-item">
+            <strong>ROLLING 3Y BEAT RATE</strong>
+            <p>Instead of checking one lucky 3-year window, we test <em>every</em> 3-year stretch in history and count how often the fund beat its benchmark. Higher indicates a more repeatable process.</p>
+          </div>
+          <div class="gloss-item">
+            <strong>DOWNSIDE CAPTURE RATIO</strong>
+            <p>Measures how much a fund falls when the market falls. A score of <strong>75%</strong> means when the index dropped 20%, this fund fell roughly 15%.</p>
+          </div>
+          <div class="gloss-item">
+            <strong>SORTINO RATIO (VS. 6.5% FD)</strong>
+            <p>Measures extra return earned above a safe 6.5% fixed-deposit baseline per unit of <em>downside</em> volatility, ignoring harmless upside swings.</p>
+          </div>
+          <div class="gloss-item">
+            <strong>CLOSET INDEXER (HIGH R² + FEE)</strong>
+            <p>An active fund that mirrors ~95%+ of its index while charging ~1% in fees — structurally handicapping it against a 0.2% Direct Index fund.</p>
+          </div>
+          <div class="gloss-item">
+            <strong>DIRECT TER (EXPENSE RATIO)</strong>
+            <p>The annual fee deducted inside the fund. A 0.20% Direct Index fund costs ₹200/year per ₹1 Lakh invested; a 1.10% active fund costs ₹1,100/year.</p>
+          </div>
+          <div class="gloss-item">
+            <strong>AUM CAPACITY RISK</strong>
+            <p>Small-Cap and Mid-Cap funds that grow very large (₹30,000+ Cr) can struggle to enter or exit smaller companies quickly without moving prices.</p>
+          </div>
+        </div>
+        <div class="disclaimer-box">
+          <strong>Educational Research Disclaimer:</strong> FundScope India is an independent, open educational research tool built to help investors ask better questions using historical evidence. It is <strong>not</strong> SEBI-registered investment advice, and historical patterns never guarantee future outcomes. Always verify latest AMC factsheets, scheme riskometers, exit loads, and your personal tax situation before investing.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Import / Live AMFI Modal -->
+  <div id="importModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="importModalTitle">Import Fund NAV Data or Search Live AMFI</h3>
+        <button id="btnCloseImport" class="banner-close" type="button" aria-label="Close modal">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="import-section">
+          <h4>Option A — Live AMFI Scheme Lookup</h4>
+          <div class="search-row">
+            <input id="liveSearchInput" type="text" placeholder="e.g. Parag Parikh Flexi Cap Direct Growth" />
+            <button id="btnLiveSearch" class="btn btn-primary" type="button">Search AMFI</button>
+          </div>
+          <div id="liveSearchStatus" class="micro-note"></div>
+          <div id="liveSearchResults" class="search-results"></div>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="import-section">
+          <h4>Option B — Offline Import (JSON or CSV)</h4>
+          <p class="micro-note">100% client-side in your browser — nothing is uploaded to any server.</p>
+          <div class="control-grid cols-3">
+            <div class="field">
+              <label for="impName">SCHEME NAME</label>
+              <input id="impName" type="text" placeholder="Optional if JSON has meta" />
+            </div>
+            <div class="field">
+              <label for="impCategory">BENCHMARK CATEGORY</label>
+              <select id="impCategory"></select>
+            </div>
+            <div class="field">
+              <label for="impTer">DIRECT TER (%)</label>
+              <input id="impTer" type="number" step="0.05" value="0.65" />
+            </div>
+          </div>
+          <div class="field" style="margin-top: 10px;">
+            <label for="impFile">UPLOAD JSON/CSV OR PASTE BELOW</label>
+            <input id="impFile" type="file" accept=".json,.csv,.txt" />
+            <textarea id="impText" rows="5" placeholder='Paste mfapi.in JSON ({"meta":...,"data":[...]}) or CSV lines (YYYY-MM-DD,NAV)'></textarea>
+          </div>
+          <div id="impError" class="error-note hidden"></div>
+          <div class="modal-footer">
+            <button id="btnConfirmImport" class="btn btn-primary" type="button">Import &amp; Open in Backtracker</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <footer class="app-footer">
+    <div class="footer-inner">
+      <span>FUNDSCOPE INDIA · OPEN EVIDENCE-BASED MUTUAL FUND RESEARCH</span>
+      <span>ALL CALCULATIONS RUN PRIVATELY IN YOUR BROWSER · EDUCATIONAL ONLY, NOT SEBI INVESTMENT ADVICE</span>
+    </div>
+  </footer>
+
+  <script src="engine.js"></script>
+  <script src="charts.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
