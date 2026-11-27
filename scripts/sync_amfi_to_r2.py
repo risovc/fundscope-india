@@ -34,7 +34,10 @@ ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(ROOT_DIR, "data")
 DEFAULT_UNIVERSE_PATH = os.path.join(DATA_DIR, "mf-universe.json")
 
-AMFI_NAVALL_URL = "https://www.amfiindia.com/spages/NAVAll.txt"
+AMFI_NAVALL_URLS = (
+    "https://www.amfiindia.com/spages/NAVAll.txt",
+    "https://portal.amfiindia.com/spages/NAVAll.txt",
+)
 MFAPI_BASE_URL = "https://api.mfapi.in/mf"
 KUVERA_MIRROR_URL = "https://mf.captnemo.in/kuvera"
 
@@ -107,42 +110,86 @@ def map_sebi_header_to_category(header: str, scheme_name: str) -> str | None:
 
 def parse_navall_text(raw_text: str) -> dict[str, dict]:
     """
-    Parse official AMFI NAVAll.txt semicolon-delimited text into Direct-Growth schemes:
-      scheme_code -> { code, isin, name, amc, category, style, isIndex, taxClass, latestNav, latestDate }
+    Parse official AMFI NAVAll.txt semicolon-delimited text into Direct-Growth schemes.
+    Supports BOTH the legacy 6-column layout:
+      Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Net Asset Value;Date
+    AND the updated 8-column layout (2025/2026):
+      Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Plan;Option;Net Asset Value;Date
     """
     schemes: dict[str, dict] = {}
     current_header = ""
     current_amc = ""
+
+    # Default indices (dynamically updated from header row or per-row column count)
+    idx_code = 0
+    idx_isin = 1
+    idx_name = 3
+    idx_plan = -1
+    idx_option = -1
+    idx_nav = -2
+    idx_date = -1
 
     for line in raw_text.splitlines():
         s = line.strip()
         if not s:
             continue
         if ";" not in s:
-            if s.lower().startswith(("open ended", "close ended", "interval")):
+            sl = s.lower()
+            if sl.startswith(("open ended", "close ended", "interval")):
                 current_header = s
-            else:
+            elif not sl.startswith("<"):
                 current_amc = s
             continue
 
-        parts = s.split(";")
-        if len(parts) < 6 or parts[0].strip().lower() == "scheme code":
+        parts = [p.strip() for p in s.split(";")]
+        if len(parts) < 6:
             continue
 
-        code = parts[0].strip()
-        isin_growth = parts[1].strip()
-        name = parts[3].strip()
-        nav_str = parts[4].strip()
-        dt_str = parts[5].strip()
+        # Detect column header row dynamically
+        if parts[0].lower().replace(" ", "") == "schemecode":
+            lower_cols = [c.lower() for c in parts]
+            for i, col in enumerate(lower_cols):
+                if "scheme name" in col:
+                    idx_name = i
+                elif col == "plan" or "plan" in col and "isin" not in col:
+                    idx_plan = i
+                elif col == "option":
+                    idx_option = i
+                elif "net asset value" in col or col == "nav":
+                    idx_nav = i
+                elif col == "date":
+                    idx_date = i
+            continue
 
+        code = parts[idx_code]
         if not code.isdigit():
             continue
 
-        # Strictly Direct Plan + Growth only (exclude Regular, IDCW, Dividend, Bonus, Segregated)
+        # Auto-resolve NAV / Date / Plan / Option even if header row was absent
+        if len(parts) >= 8:
+            plan_val = parts[idx_plan] if idx_plan >= 0 and idx_plan < len(parts) else parts[4]
+            opt_val = parts[idx_option] if idx_option >= 0 and idx_option < len(parts) else parts[5]
+            nav_str = parts[idx_nav] if idx_nav >= 0 and idx_nav < len(parts) else parts[-2]
+            dt_str = parts[idx_date] if idx_date >= 0 and idx_date < len(parts) else parts[-1]
+        else:
+            plan_val = ""
+            opt_val = ""
+            nav_str = parts[4]
+            dt_str = parts[5]
+
+        isin_growth = parts[idx_isin] if idx_isin < len(parts) else ""
+        name = parts[idx_name] if idx_name < len(parts) else parts[3]
+
+        # Strictly Direct Plan + Growth only (checking dedicated Plan/Option columns AND scheme name)
         nl = name.lower()
-        if "direct" not in nl or "growth" not in nl:
+        pl = plan_val.lower()
+        ol = opt_val.lower()
+        is_direct = ("direct" in pl) if pl else ("direct" in nl)
+        is_growth = ("growth" in ol) if ol else ("growth" in nl)
+        if not (is_direct and is_growth):
             continue
-        if any(bad in nl for bad in ("idcw", "dividend", "bonus", "payout", "segregated", "unclaimed")):
+        bad_terms = ("idcw", "dividend", "bonus", "payout", "segregated", "unclaimed")
+        if any(bad in nl or bad in ol for bad in bad_terms):
             continue
 
         try:
@@ -152,10 +199,13 @@ def parse_navall_text(raw_text: str) -> dict[str, dict]:
         except ValueError:
             continue
 
-        try:
-            iso_dt = datetime.strptime(dt_str, "%d-%b-%Y").strftime("%Y-%m-%d")
-        except ValueError:
-            iso_dt = str(date.today())
+        iso_dt = str(date.today())
+        for fmt in ("%d-%b-%Y", "%d-%m-%Y", "%Y-%m-%d"):
+            try:
+                iso_dt = datetime.strptime(dt_str, fmt).strftime("%Y-%m-%d")
+                break
+            except ValueError:
+                continue
 
         cat = map_sebi_header_to_category(current_header, name)
         if not cat:
@@ -365,7 +415,13 @@ class R2Client:
 
 
 def http_get_text(url: str, retries: int = 3, timeout: int = 25) -> str:
-    req = urllib.request.Request(url, headers={"User-Agent": "FundScopeIndia/2.0"})
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "Accept": "text/plain,application/json,*/*;q=0.8",
+        },
+    )
     for attempt in range(retries):
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -375,6 +431,155 @@ def http_get_text(url: str, retries: int = 3, timeout: int = 25) -> str:
                 raise
             time.sleep(1.5 * (attempt + 1))
     raise RuntimeError(f"GET failed: {url}")
+
+
+def fetch_amfi_navall() -> str:
+    """Try primary and portal AMFI NAVAll.txt endpoints with clear diagnostics."""
+    last_err = None
+    for url in AMFI_NAVALL_URLS:
+        print(f"[AMFI] Fetching {url} ...", flush=True)
+        try:
+            txt = http_get_text(url, retries=2, timeout=45)
+            non_empty = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+            print(f"[AMFI] Received {len(txt):,} bytes, {len(non_empty):,} non-empty lines.", flush=True)
+            if non_empty:
+                print(f"[AMFI] Sample header lines: {non_empty[:3]}", flush=True)
+            if any(";" in ln for ln in non_empty[:20]):
+                return txt
+            print(f"[AMFI] Warning: {url} did not look like semicolon-delimited NAVAll.txt (possible WAF/HTML).", flush=True)
+        except Exception as exc:
+            last_err = exc
+            print(f"[AMFI] Failed fetching {url}: {exc}", file=sys.stderr, flush=True)
+    if last_err:
+        raise last_err
+    return ""
+
+
+def fallback_discover_via_mfapi(max_per_cat: int = 10) -> tuple[dict[str, dict], dict[str, dict[str, float]]]:
+    """
+    Automatic fallback if AMFI's portal WAF-blocks GitHub Actions IPs.
+    Uses https://api.mfapi.in/mf (scheme directory) + https://api.mfapi.in/mf/{code}
+    (which includes official AMFI `meta.scheme_category`, `meta.fund_house`, and full NAV history).
+    """
+    print("[Fallback] Querying https://api.mfapi.in/mf directory ...", flush=True)
+    directory = json.loads(http_get_text(MFAPI_BASE_URL, retries=2, timeout=45))
+    print(f"[Fallback] Directory contains {len(directory):,} AMFI schemes.", flush=True)
+
+    # Pre-filter candidate Direct-Growth schemes from priority AMCs matching category keywords
+    cat_keywords = {
+        "Large Cap": ("large cap", "bluechip", "top 100", "nifty 50 index"),
+        "Flexi Cap": ("flexi cap", "flexicap", "nifty 500 index"),
+        "Mid Cap": ("mid cap", "midcap", "emerging equity", "midcap 150 index"),
+        "Small Cap": ("small cap", "smallcap", "smallcap 250 index"),
+        "Hybrid / BAF": ("balanced advantage", "dynamic asset allocation", "aggressive hybrid", "multi asset"),
+        "Short Duration Debt": ("short duration", "short term", "corporate bond", "banking & psu", "banking and psu"),
+        "Liquid & Arbitrage": ("arbitrage", "liquid fund"),
+    }
+    bad_terms = ("idcw", "dividend", "bonus", "payout", "segregated", "unclaimed", "regular", "fmp", "fixed maturity", "closed")
+
+    candidates: list[dict] = []
+    for row in directory:
+        name = str(row.get("schemeName", ""))
+        code = str(row.get("schemeCode", ""))
+        nl = name.lower()
+        if not code.isdigit() or "direct" not in nl or "growth" not in nl:
+            continue
+        if any(b in nl for b in bad_terms):
+            continue
+        if not any(amc in nl for amc in PRIORITY_AMC_KEYWORDS):
+            continue
+        if any(kw in nl for kws in cat_keywords.values() for kw in kws):
+            candidates.append(row)
+
+    print(f"[Fallback] {len(candidates)} candidate Direct-Growth schemes from priority AMCs; verifying via mfapi...", flush=True)
+
+    live_map: dict[str, dict] = {}
+    prefetched_histories: dict[str, dict[str, float]] = {}
+    cat_counts: dict[str, int] = {}
+    seen_amc_cat: set[str] = set()
+
+    for row in candidates:
+        if all(cat_counts.get(c, 0) >= max_per_cat for c in CATEGORY_SLUG):
+            break
+        code = str(row["schemeCode"])
+        name = str(row["schemeName"])
+        try:
+            raw = json.loads(http_get_text(f"{MFAPI_BASE_URL}/{code}", retries=2, timeout=20))
+        except Exception:
+            continue
+        meta = raw.get("meta", {})
+        sebi_cat = str(meta.get("scheme_category", ""))
+        amc = str(meta.get("fund_house", "Indian AMC"))
+        scheme_type = str(meta.get("scheme_type", ""))
+        if "close" in scheme_type.lower():
+            continue
+
+        # Map official AMFI scheme_category from mfapi meta
+        cat = map_sebi_header_to_category(f"Open Ended Schemes({sebi_cat})", name)
+        if not cat or cat_counts.get(cat, 0) >= max_per_cat:
+            continue
+
+        is_index = "index" in sebi_cat.lower() or "index" in name.lower()
+        if cat == "Liquid & Arbitrage":
+            tax_class = "equity" if ("arbitrage" in name.lower() or "arbitrage" in sebi_cat.lower()) else "debt"
+        elif cat == "Short Duration Debt":
+            tax_class = "debt"
+        else:
+            tax_class = "equity"
+
+        dedup_key = f"{cat}:{amc.lower()}:{tax_class if cat == 'Liquid & Arbitrage' else ('idx' if is_index else 'act')}"
+        if dedup_key in seen_amc_cat:
+            continue
+
+        # Parse monthly history & verify fund is actively trading recently
+        monthly: dict[str, tuple[str, float]] = {}
+        latest_dt = ""
+        latest_nav = 0.0
+        for drow in raw.get("data", []):
+            try:
+                nav = float(drow.get("nav", ""))
+                if nav <= 0:
+                    continue
+                dt = datetime.strptime(drow.get("date", ""), "%d-%m-%Y").strftime("%Y-%m-%d")
+            except ValueError:
+                continue
+            if dt > latest_dt:
+                latest_dt = dt
+                latest_nav = nav
+            ym = dt[:7]
+            if ym not in monthly or dt > monthly[ym][0]:
+                monthly[ym] = (dt, nav)
+
+        if len(monthly) < 12 or not latest_dt:
+            continue
+        # Must have a recent NAV (within last 30 days) to be considered currently active
+        try:
+            age_days = (date.today() - datetime.strptime(latest_dt, "%Y-%m-%d").date()).days
+            if age_days > 30:
+                continue
+        except ValueError:
+            pass
+
+        isin = str(row.get("isinGrowth") or meta.get("isin_growth") or "").strip()
+        live_map[code] = {
+            "code": code,
+            "isin": isin if len(isin) >= 10 and isin != "-" else "",
+            "name": meta.get("scheme_name", name),
+            "amc": amc,
+            "category": cat,
+            "style": sebi_cat.split("-")[-1].strip() if "-" in sebi_cat else cat,
+            "isIndex": is_index,
+            "taxClass": tax_class,
+            "latestNav": latest_nav,
+            "latestDate": latest_dt,
+        }
+        prefetched_histories[code] = {ym: v[1] for ym, v in monthly.items()}
+        cat_counts[cat] = cat_counts.get(cat, 0) + 1
+        seen_amc_cat.add(dedup_key)
+        time.sleep(0.12)
+
+    print(f"[Fallback] Verified {len(live_map)} active Direct-Growth schemes via mfapi: {cat_counts}", flush=True)
+    return live_map, prefetched_histories
 
 
 def build_monthly_grid(start_ym: str, end_ym: str) -> list[str]:
@@ -436,13 +641,26 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool) -> int:
         with open(tracker_local, "r", encoding="utf-8") as fp:
             tracker = json.load(fp)
 
-    print(f"[AMFI] Fetching official {AMFI_NAVALL_URL} ...")
-    navall_text = http_get_text(AMFI_NAVALL_URL, timeout=45)
-    live_map = parse_navall_text(navall_text)
-    print(f"[AMFI] Parsed {len(live_map)} authoritative Direct-Growth schemes across 7 SEBI categories.")
+    navall_text = ""
+    try:
+        navall_text = fetch_amfi_navall()
+    except Exception as exc:
+        print(f"[AMFI] Direct NAVAll.txt fetch failed ({exc}); will try mfapi.in fallback.", file=sys.stderr, flush=True)
+
+    live_map = parse_navall_text(navall_text) if navall_text else {}
+    prefetched_histories: dict[str, dict[str, float]] = {}
+
+    if len(live_map) < 10:
+        print(f"[AMFI] Direct NAVAll.txt yielded only {len(live_map)} schemes; switching to api.mfapi.in fallback...", flush=True)
+        live_map, prefetched_histories = fallback_discover_via_mfapi(max_per_cat=10)
+
+    cat_counts: dict[str, int] = {}
+    for rec in live_map.values():
+        cat_counts[rec["category"]] = cat_counts.get(rec["category"], 0) + 1
+    print(f"[AMFI] Active Direct-Growth pool ({len(live_map)} schemes): {cat_counts}", flush=True)
 
     selected_codes = list(live_map.keys()) if sync_all else select_curated_codes(live_map, max_per_cat=10)
-    print(f"[Sync] Processing {len(selected_codes)} verified AMFI schemes (mode={'ALL' if sync_all else 'CURATED'})...")
+    print(f"[Sync] Processing {len(selected_codes)} verified AMFI schemes (mode={'ALL' if sync_all else 'CURATED'})...", flush=True)
 
     today = date.today()
     today_iso = str(today)
@@ -455,12 +673,15 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool) -> int:
         monthly_navs: dict[str, float] = rec.get("monthlyNavs", {})
 
         if len(monthly_navs) < 12:
-            print(f"  [{idx}/{len(selected_codes)}] Backfilling AMFI #{code} ({info['name'][:50]})...")
-            try:
-                monthly_navs = fetch_mfapi_monthly_history(code)
-            except Exception as exc:
-                print(f"    [WARN] Backfill failed for #{code}: {exc}", file=sys.stderr)
-            time.sleep(0.2)
+            if code in prefetched_histories:
+                monthly_navs = prefetched_histories[code]
+            else:
+                print(f"  [{idx}/{len(selected_codes)}] Backfilling AMFI #{code} ({info['name'][:50]})...", flush=True)
+                try:
+                    monthly_navs = fetch_mfapi_monthly_history(code)
+                except Exception as exc:
+                    print(f"    [WARN] Backfill failed for #{code}: {exc}", file=sys.stderr, flush=True)
+                time.sleep(0.2)
 
         ym_latest = info["latestDate"][:7]
         monthly_navs[ym_latest] = round(info["latestNav"], 4)
