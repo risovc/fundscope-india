@@ -90,9 +90,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261129d" />
+  <link rel="stylesheet" href="styles.css?v=20261129e" />
 </head>
 <body>
+  <a href="#mainContent" class="skip-link">Skip to main content</a>
   <!-- Single-Row Minimal Swiss Top Bar -->
   <header class="app-header">
     <div class="header-inner">
@@ -113,12 +114,16 @@
 
       <div class="header-utilities">
         <button id="btnGlobalSearch" class="util-search-btn" type="button" title="Search any mutual fund (⌘K or /)" aria-label="Search any mutual fund">
+          <svg class="util-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
           <span>Search funds…</span>
-          <kbd>⌘K</kbd>
+          <kbd class="kbd-hint">⌘K</kbd>
         </button>
         <button id="btnOpenImport" class="util-link" type="button">Import</button>
         <button id="btnExportReport" class="util-link" type="button">Export</button>
         <button id="btnThemeToggle" class="util-icon" type="button" aria-label="Toggle dark mode" title="Toggle paper / ink dark mode">◐</button>
+        <button id="btnMobileMenu" class="util-icon mobile-menu-btn" type="button" aria-label="Open navigation menu" aria-expanded="false" aria-controls="workflowBar">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="17" x2="20" y2="17"></line></svg>
+        </button>
       </div>
     </div>
   </header>
@@ -131,7 +136,7 @@
     </div>
   </div>
 
-  <main class="main-container">
+  <main id="mainContent" class="main-container" tabindex="-1">
     <!-- ==================== TAB 1: FIND MY FUNDS (PLAIN-ENGLISH GUIDE) ==================== -->
     <section id="tab-guide" class="tab-pane active">
       <header class="doc-hero">
@@ -183,6 +188,7 @@
             </div>
             <span id="gdAmountHelp" class="field-help">Computes exact ₹ allocation split, optional annual SIP step-up, and post-tax outcome range.</span>
             <span id="gdAmountPreview" class="inr-preview mono"></span>
+            <span id="gdAmountError" class="field-error hidden" role="alert"></span>
           </div>
 
           <div class="field">
@@ -244,6 +250,7 @@
           <div class="growth-chart-block">
             <span class="eyebrow-inline">HOW THE VALUE MOVED ALONG THE WAY (BEFORE TAX ON EXIT)</span>
             <div id="gdGrowthChart" class="chart-wrap"></div>
+            <details id="gdGrowthDataTable" class="chart-data-details hidden"><summary>View growth range data table</summary><div class="table-scroll"></div></details>
             <p class="micro-note">The shaded band shows where 8 in 10 historical periods stood, month by month. The three figures above are after tax on exit, so they sit a little below the right-hand edge of this chart.</p>
           </div>
         </div>
@@ -311,8 +318,8 @@
                 <option value="roll3Beat">Rolling 3Y Beat Rate (%)</option>
                 <option value="worst3Y">Best Worst-3Y Stretch</option>
                 <option value="downsideCapture">Lowest Downside Capture</option>
-                <option value="sortino">Sortino Ratio (Rf 6.5%)</option>
-                <option value="maxDD">Shallowest Max Drawdown</option>
+                <option value="sortino">Sortino Ratio (91d T-Bill)</option>
+                <option value="maxDD">Shallowest Max Drawdown (5Y)</option>
                 <option value="rSquared">Lowest R² (Most Active)</option>
                 <option value="trail3Y">Trailing 3Y CAGR (Naive)</option>
                 <option value="ter">Lowest Expense Ratio (TER)</option>
@@ -337,6 +344,7 @@
             </label>
           </div>
           <div id="scrCategoryNote" class="micro-note"></div>
+          <div id="scrSubStyleBar" class="substyle-bar hidden" role="group" aria-label="SEBI Sub-Category Peer Filter"></div>
         </div>
 
         <div class="card">
@@ -418,8 +426,8 @@
           <div class="field">
             <label for="fltMinYears">MIN TRACK RECORD</label>
             <select id="fltMinYears">
-              <option value="">Any History</option>
-              <option value="3">≥ 3 Years</option>
+              <option value="">Any History (incl. &lt;3Y)</option>
+              <option value="3" selected>≥ 3 Years (Default)</option>
               <option value="5">≥ 5 Years</option>
               <option value="7">≥ 7 Years</option>
               <option value="10">≥ 10 Years</option>
@@ -447,27 +455,31 @@
           <span class="meta-tag">TOP-LEFT = LOWER CRASH FALL + HIGHER STEADY RETURN</span>
         </div>
         <div id="screenerScatterChart" class="chart-wrap"></div>
+        <details id="scrScatterDataTable" class="chart-data-details hidden"><summary>View process map data table</summary><div class="table-scroll"></div></details>
       </div>
 
       <div class="card">
         <div class="card-head">
           <h3>Category Scheme Ledger</h3>
-          <span id="scrSummaryCount" class="meta-tag"></span>
+          <div class="ledger-head-right">
+            <span id="scrSummaryCount" class="meta-tag"></span>
+            <button id="btnExportScreenerCsv" class="btn btn-secondary btn-sm" type="button" title="Download currently filtered schemes as CSV">Export CSV</button>
+          </div>
         </div>
         <div class="table-scroll">
           <table class="data-table" id="screenerTable">
             <thead>
               <tr>
                 <th class="cmp-col" title="Select 2 to 4 funds to compare side-by-side &amp; check overlap">Cmp</th>
-                <th class="sortable" data-sort="name" data-default-dir="asc" aria-sort="none"><button type="button" class="sort-th-btn">Scheme &amp; Mandate <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="sortable sticky-col" data-sort="name" data-default-dir="asc" aria-sort="none"><button type="button" class="sort-th-btn">Scheme &amp; Mandate <span class="sort-ind" aria-hidden="true">↕</span></button></th>
                 <th class="num sortable active-sort" data-sort="customScore" data-default-dir="desc" aria-sort="descending" title="Weighted 0-100 score from your Custom Rule sliders above"><button type="button" class="sort-th-btn">Score <span class="sort-ind" aria-hidden="true">↓</span></button></th>
-                <th class="num sortable" data-sort="ter" data-default-dir="asc" aria-sort="none" title="Annual fund fee (Direct plan). 0.50% = Rs 500/yr per Rs 1 Lakh invested"><button type="button" class="sort-th-btn">TER <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable" data-sort="ter" data-default-dir="asc" aria-sort="none" title="Annual fund fee (Direct plan). For Arbitrage under SEBI 2026 norms, shows Base Expense Ratio (BER) with full Total TER in tooltip"><button type="button" class="sort-th-btn">TER <span class="sort-ind" aria-hidden="true">↕</span></button></th>
                 <th class="num sortable" data-sort="roll3Beat" data-default-dir="desc" aria-sort="none" title="% of all historical 3-year rolling periods where this fund beat its TRI benchmark"><button type="button" class="sort-th-btn">Roll 3Y Beat <span class="sort-ind" aria-hidden="true">↕</span></button></th>
                 <th class="num sortable" data-sort="worst3Y" data-default-dir="desc" aria-sort="none" title="Worst annualized return over any 3-year stretch in the fund's history"><button type="button" class="sort-th-btn">Worst 3Y <span class="sort-ind" aria-hidden="true">↕</span></button></th>
-                <th class="num sortable" data-sort="downsideCapture" data-default-dir="asc" aria-sort="none" title="How much the fund fell when its benchmark fell. Under 90% = strong crash cushion"><button type="button" class="sort-th-btn">Down Cap. <span class="sort-ind" aria-hidden="true">↕</span></button></th>
-                <th class="num sortable" data-sort="sortino" data-default-dir="desc" aria-sort="none" title="Return earned per unit of downside volatility above a 6.5% safe FD rate. Higher is better"><button type="button" class="sort-th-btn">Sortino <span class="sort-ind" aria-hidden="true">↕</span></button></th>
-                <th class="num sortable" data-sort="maxDD" data-default-dir="desc" aria-sort="none" title="Deepest peak-to-bottom percentage fall endured by investors"><button type="button" class="sort-th-btn">Max DD <span class="sort-ind" aria-hidden="true">↕</span></button></th>
-                <th class="num sortable" data-sort="rSquared" data-default-dir="asc" aria-sort="none" title="How closely the fund mirrors its index (0 to 1). Over 0.94 with high TER = Closet Indexer"><button type="button" class="sort-th-btn">R² vs TRI <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable" data-sort="downsideCapture" data-default-dir="asc" aria-sort="none"><button type="button" class="sort-th-btn" title="5Y monthly: how much the fund fell when its benchmark fell. Under 90% = strong crash cushion">Down Cap. <span class="th-help" aria-label="Downside capture over trailing 5Y monthly down months; under 90% means strong crash cushion">?</span> <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable" data-sort="sortino" data-default-dir="desc" aria-sort="none"><button type="button" class="sort-th-btn" title="5Y monthly return earned per unit of downside volatility above historical 91-day RBI T-Bill yields">Sortino <span class="th-help" aria-label="Downside-risk-adjusted return over historical 91-day T-Bill yields (trailing 5Y monthly)">?</span> <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable" data-sort="maxDD" data-default-dir="desc" aria-sort="none"><button type="button" class="sort-th-btn" title="Trailing 5Y peak-to-trough fall using monthly NAVs (open Fund Drawer for Full-History Max DD)">Max DD (5Y) <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable" data-sort="rSquared" data-default-dir="asc" aria-sort="none"><button type="button" class="sort-th-btn" title="5Y monthly R-squared vs benchmark (0 to 1). Over 0.94 with low tracking error and active fee = Closet Indexer">R² vs TRI <span class="th-help" aria-label="How closely the fund mirrors its index (0 to 1, 5Y monthly). Above 0.94 with high active fee signals a closet indexer">?</span> <span class="sort-ind" aria-hidden="true">↕</span></button></th>
                 <th class="num sortable" data-sort="trail3Y" data-default-dir="desc" aria-sort="none" title="Point-to-point return over the last 3 years (use with caution — heavily timing-dependent)"><button type="button" class="sort-th-btn">Trail 3Y <span class="sort-ind" aria-hidden="true">↕</span></button></th>
                 <th>Flags</th>
                 <th>Audit</th>
@@ -524,6 +536,7 @@
           <div class="field">
             <label for="wfAmount" id="wfAmountLabel">MONTHLY SIP (₹)</label>
             <input id="wfAmount" type="number" min="1000" step="1000" value="10000" />
+            <span id="wfAmountError" class="field-error hidden" role="alert"></span>
           </div>
           <div class="field">
             <label for="wfTopN">TOP-N SELECTED</label>
@@ -551,10 +564,17 @@
               <option value="30" selected>30%</option>
             </select>
           </div>
-          <div class="field field-checks">
+          <div class="field">
+            <label for="wfTaxRegime">TAX RULES</label>
+            <select id="wfTaxRegime">
+              <option value="current" selected>Today's FY25–26 Rules</option>
+              <option value="historical">Historical Rules (at Exit)</option>
+            </select>
+          </div>
+          <div class="field field-checks span-2">
             <label class="checkbox-label">
               <input id="wfApplyTaxes" type="checkbox" checked />
-              <span>Indian STCG/LTCG &amp; Exit Load</span>
+              <span>Indian STCG/LTCG (with Loss Offsets) &amp; Per-Scheme Exit Load</span>
             </label>
             <label class="checkbox-label">
               <input id="wfIncludeDead" type="checkbox" checked />
@@ -564,6 +584,8 @@
         </div>
         <div id="wfPlainSummary" class="insight-callout"></div>
       </div>
+
+      <div id="wfSurvivorCaveat" class="survivor-caveat hidden"></div>
 
       <!-- Spec Grid KPIs -->
       <div id="wfVerdictBanner" class="verdict-grid"></div>
@@ -578,10 +600,10 @@
           <table class="data-table" id="wfLeaderboardTable">
             <thead>
               <tr>
-                <th class="sortable" data-sort="name" data-default-dir="asc" aria-sort="none"><button type="button" class="sort-th-btn">Selection Rule <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="sortable sticky-col" data-sort="name" data-default-dir="asc" aria-sort="none"><button type="button" class="sort-th-btn">Selection Rule <span class="sort-ind" aria-hidden="true">↕</span></button></th>
                 <th class="num sortable active-sort" data-sort="medianXirrNet" data-default-dir="desc" aria-sort="descending"><button type="button" class="sort-th-btn">Median Net XIRR <span class="sort-ind" aria-hidden="true">↓</span></button></th>
                 <th class="num sortable" data-sort="beatIndexPct" data-default-dir="desc" aria-sort="none"><button type="button" class="sort-th-btn">Beat Index % <span class="sort-ind" aria-hidden="true">↕</span></button></th>
-                <th class="num sortable" data-sort="worstXirrNet" data-default-dir="desc" aria-sort="none"><button type="button" class="sort-th-btn">Worst Cohort <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable col-nowrap" data-sort="worstXirrNet" data-default-dir="desc" aria-sort="none"><button type="button" class="sort-th-btn">Worst Cohort <span class="sort-ind" aria-hidden="true">↕</span></button></th>
                 <th class="num sortable" data-sort="avgMaxDD" data-default-dir="desc" aria-sort="none"><button type="button" class="sort-th-btn">Avg Max DD <span class="sort-ind" aria-hidden="true">↕</span></button></th>
                 <th class="num sortable" data-sort="avgDragInr" data-default-dir="asc" aria-sort="none"><button type="button" class="sort-th-btn">Tax + Load Drag <span class="sort-ind" aria-hidden="true">↕</span></button></th>
                 <th class="num sortable" data-sort="avgSwitches" data-default-dir="asc" aria-sort="none"><button type="button" class="sort-th-btn">Switches <span class="sort-ind" aria-hidden="true">↕</span></button></th>
@@ -603,6 +625,7 @@
             <select id="wfCohortSelect" class="compact-select" aria-label="Select historical cohort"></select>
           </div>
           <div id="wfEquityChart" class="chart-wrap"></div>
+          <details id="wfEquityDataTable" class="chart-data-details hidden"><summary>View cohort wealth data table</summary><div class="table-scroll"></div></details>
           <div id="wfCohortPicks" class="micro-note"></div>
         </div>
 
@@ -675,17 +698,18 @@
         <div class="card">
           <div class="card-head">
             <h3>Indian Market Crash Scorecard</h3>
-            <span class="meta-tag">PEAK-TO-TROUGH BASKET FALL VS. NIFTY 500 TRI</span>
+            <span id="stCrashBenchTag" class="meta-tag">PEAK-TO-TROUGH BASKET FALL VS. BLENDED BENCHMARK</span>
           </div>
           <div id="stCrashGrid" class="crash-grid"></div>
         </div>
 
         <div class="card">
           <div class="card-head">
-            <h3>Blended Portfolio vs. Nifty 500 TRI (₹)</h3>
+            <h3 id="stChartTitle">Blended Portfolio vs. Blended Benchmark (₹)</h3>
             <span id="stRangeMeta" class="meta-tag"></span>
           </div>
           <div id="stWealthChart" class="chart-wrap"></div>
+          <p class="micro-note">Each holding keeps its own Indian tax treatment (equity vs. debt slab) and rebalances <strong>annually</strong> with realized FIFO capital-gains tax on overweight trims.</p>
         </div>
       </div><!-- /#sub-stress -->
 
@@ -695,7 +719,7 @@
           <div class="card-head">
             <div>
               <h3>Annual ₹1,25,000 Equity LTCG Tax-Harvesting Simulator</h3>
-              <span class="meta-tag">POST-BUDGET 2024 · 12.5% LTCG / 20% STCG</span>
+              <span class="meta-tag">POST-BUDGET 2024 · 12.5% LTCG / 20% STCG · INCL. STAMP DUTY &amp; T+2 DRAG</span>
             </div>
           </div>
           <div class="control-grid cols-4">
@@ -720,10 +744,17 @@
               </select>
             </div>
             <div class="field">
+              <label for="txModelMode">RETURN MODEL</label>
+              <select id="txModelMode">
+                <option value="constant" selected>Constant CAGR (Illustrative)</option>
+                <option value="historical">Real Nifty 500 TRI History</option>
+              </select>
+            </div>
+            <div class="field">
               <label for="txYears">HOLDING HORIZON — <strong id="txYearsVal" class="accent-text">10 Years</strong></label>
               <input id="txYears" type="range" min="3" max="20" step="1" value="10" />
             </div>
-            <div class="field span-2">
+            <div class="field span-2" id="txCagrField">
               <label for="txCagr">EXPECTED ANNUAL EQUITY RETURN (CAGR) — <strong id="txCagrVal" class="accent-text">12.0%</strong></label>
               <input id="txCagr" type="range" min="8" max="16" step="0.5" value="12" />
             </div>
@@ -745,13 +776,13 @@
                   <th>Financial Year</th>
                   <th class="num">Est. Portfolio Value</th>
                   <th class="num">Tax-Free LTCG Harvested</th>
-                  <th class="num">LTCG Tax Saved (@12.5%)</th>
+                  <th class="num">Net Tax Saved (after friction)</th>
                 </tr>
               </thead>
               <tbody id="txLedgerTbody"></tbody>
             </table>
           </div>
-          <p class="micro-note"><strong>Practical Indian execution note:</strong> Only redeem units held ≥ 12 months (FIFO) to avoid 20% STCG and exit loads. Rebuy the same fund immediately to step up your cost basis cleanly (minor STT of ~0.001% and 1–2 day NAV movement apply).</p>
+          <p class="micro-note"><strong>Important Indian tax limits &amp; execution reality:</strong> The <strong>₹1,25,000/FY exemption is per PAN across ALL your Indian equity mutual funds and direct stocks combined</strong> — not per fund. Only redeem units held ≥ 12 months (FIFO) to avoid 20% STCG and exit loads. This model deducts <strong>0.005% purchase stamp duty + ~0.05% average T+1/T+2 rebuy settlement slippage</strong> on each harvested leg.</p>
         </div>
       </div><!-- /#sub-tax -->
     </section>
@@ -771,7 +802,7 @@
         <div class="control-grid cols-4">
           <div class="field span-2">
             <label for="btFundSearch">FIND &amp; SELECT MUTUAL FUND <span id="btFundMatchCount" class="mono"></span></label>
-            <div class="inline-pair" style="grid-template-columns: 0.85fr 1.4fr;">
+            <div class="inline-pair bt-fund-pair">
               <input id="btFundSearch" type="text" placeholder="Filter by name, AMC, or code…" autocomplete="off" />
               <select id="btFundSelect" aria-label="Mutual fund scheme"></select>
             </div>
@@ -790,6 +821,7 @@
           <div class="field">
             <label for="btAmount" id="btAmountLabel">MONTHLY SIP (₹)</label>
             <input id="btAmount" type="number" min="1000" step="1000" value="15000" />
+            <span id="btAmountError" class="field-error hidden" role="alert"></span>
           </div>
           <div class="field">
             <label for="btStepUp">ANNUAL SIP STEP-UP</label>
@@ -817,10 +849,17 @@
               <option value="30" selected>30%</option>
             </select>
           </div>
+          <div class="field">
+            <label for="btTaxRegime">TAX RULES</label>
+            <select id="btTaxRegime">
+              <option value="current" selected>Today's FY25–26 Rules</option>
+              <option value="historical">Historical Rules (at Exit)</option>
+            </select>
+          </div>
           <div class="field field-checks">
             <label class="checkbox-label">
               <input id="btApplyTaxes" type="checkbox" checked />
-              <span>Deduct Indian Taxes &amp; Exit Load</span>
+              <span>Deduct Indian Taxes (w/ Loss Offsets) &amp; Exit Load</span>
             </label>
           </div>
         </div>
@@ -852,6 +891,7 @@
           <span class="meta-tag">HOLD VS. DIRECT INDEX VS. EXIT TRIGGER</span>
         </div>
         <div id="btWealthChart" class="chart-wrap"></div>
+        <details id="btWealthDataTable" class="chart-data-details hidden"><summary>View wealth trajectory data table</summary><div class="table-scroll"></div></details>
       </div>
 
       <div class="card">
@@ -999,21 +1039,28 @@
             <p>Measures how much a fund falls when the market falls. A score of <strong>75%</strong> means when the index dropped 20%, this fund fell roughly 15%.</p>
           </div>
           <div class="gloss-item">
-            <strong>SORTINO RATIO (VS. 6.5% FD)</strong>
-            <p>Measures extra return earned above a safe 6.5% fixed-deposit baseline per unit of <em>downside</em> volatility, ignoring harmless upside swings.</p>
+            <strong>SORTINO RATIO (91-DAY RBI T-BILL)</strong>
+            <p>Measures extra return earned above historical 91-day India T-Bill yields (ranging ~3.4%–8.8% over 2013–2026) per unit of <em>downside</em> volatility, ignoring harmless upside swings.</p>
           </div>
           <div class="gloss-item">
-            <strong>CLOSET INDEXER (HIGH R² + FEE)</strong>
-            <p>An active fund that mirrors ~95%+ of its index while charging ~1% in fees — structurally handicapping it against a 0.2% Direct Index fund.</p>
+            <strong>CLOSET INDEXER (HIGH R² + ACTIVE FEE)</strong>
+            <p>An active fund that mirrors ~95%+ of its index (R² &gt; 0.94, tracking error &lt; 3.2%) while charging an active fee — structurally handicapping it against a low-cost Direct Index fund.</p>
           </div>
           <div class="gloss-item">
-            <strong>DIRECT TER (EXPENSE RATIO)</strong>
-            <p>The annual fee deducted inside the fund. A 0.20% Direct Index fund costs ₹200/year per ₹1 Lakh invested; a 1.10% active fund costs ₹1,100/year.</p>
+            <strong>DIRECT TER &amp; SEBI 2026 BER</strong>
+            <p>Under SEBI's April 2026 framework, <strong>BER (Base Expense Ratio)</strong> is the core AMC management fee, while <strong>Total TER</strong> also adds annualized brokerage &amp; STT (notably higher on monthly-rolling Arbitrage funds).</p>
           </div>
           <div class="gloss-item">
             <strong>AUM CAPACITY RISK</strong>
             <p>Small-Cap and Mid-Cap funds that grow very large (₹30,000+ Cr) can struggle to enter or exit smaller companies quickly without moving prices.</p>
           </div>
+        </div>
+        <div id="methodChangelog" class="changelog-box">
+          <div class="eyebrow-inline" style="margin-bottom:6px;">METHODOLOGY CHANGELOG · v2.4 (NOV 2026)</div>
+          <ul class="clean-list" style="margin-top:4px;">
+            <li><strong>v2.4:</strong> Cost-adjusted Investable Direct Index baselines (deducting realistic TER + tracking difference from raw TRI); Section 70/74 capital loss offsets &amp; 8-FY carry-forward; Historical vs. Today's FY25–26 Indian tax toggle (incl. 31 Jan 2018 grandfathering &amp; pre-2023 CII debt indexation); SEBI 2026 BER vs. Total TER separation; time-varying 91-day RBI T-Bill Sortino; 5Y &amp; Full-History Max DD; per-scheme exit loads; annual tax-realized Stress Test rebalancing; debt credit-event detection; SEBI sub-style peer filters &amp; CSV export.</li>
+            <li><strong>v2.3:</strong> Official NSE TRI 2013–2026 benchmarks, verified bulk AMFI TER &amp; Kuvera AUM ingestion, interactive chart crosshairs, Global Search (⌘K), Fund Overview Drawer &amp; AMC Factsheet bridge.</li>
+          </ul>
         </div>
         <div class="disclaimer-box">
           <strong>Educational Research Disclaimer:</strong> FundScope India is an independent, non-commercial research project by <strong>Risov Chakrabortty</strong> built with zero affiliate links or commissions to help investors ask better questions using official AMFI &amp; NSE TRI historical evidence. It is <strong>not</strong> SEBI-registered investment advice, and historical patterns never guarantee future outcomes. Always verify latest AMC factsheets, scheme riskometers, exit loads, and your personal tax situation before investing.
@@ -1153,13 +1200,19 @@
 
   <footer class="app-footer">
     <div class="footer-inner">
-      <span>FUNDSCOPE INDIA · INDEPENDENT NON-COMMERCIAL RESEARCH BY RISOV CHAKRABORTTY · ZERO AFFILIATE LINKS</span>
-      <span>DATA: AMFI &amp; OFFICIAL NSE TRI · ALL CALCULATIONS RUN IN YOUR BROWSER · NOT SEBI INVESTMENT ADVICE</span>
+      <span>FUNDSCOPE INDIA v2.4 · INDEPENDENT NON-COMMERCIAL RESEARCH BY RISOV CHAKRABORTTY · ZERO AFFILIATE LINKS</span>
+      <span class="footer-links">
+        <button id="btnFooterChangelog" class="footer-link-btn" type="button">METHODOLOGY CHANGELOG (v2.4)</button>
+        <span aria-hidden="true">·</span>
+        <a href="https://github.com/risovc/fundscope-india/issues" target="_blank" rel="noopener noreferrer">FEEDBACK / REPORT ISSUE ↗</a>
+        <span aria-hidden="true">·</span>
+        <span>NOT SEBI INVESTMENT ADVICE</span>
+      </span>
     </div>
   </footer>
 
-  <script src="engine.js?v=20261129d"></script>
-  <script src="charts.js?v=20261129d"></script>
-  <script src="app.js?v=20261129d"></script>
+  <script src="engine.js?v=20261129e"></script>
+  <script src="charts.js?v=20261129e"></script>
+  <script src="app.js?v=20261129e"></script>
 </body>
 </html>

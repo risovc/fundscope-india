@@ -25,10 +25,115 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  const RISK_FREE_ANNUAL = 0.065; // 6.5% India T-Bill / FD baseline
+  const RISK_FREE_ANNUAL = 0.065; // Fallback India T-Bill baseline
   const LTCG_EXEMPTION_INR = 125000;
+  const LTCG_EXEMPTION_HIST_INR = 100000;
   const STCG_RATE_EQUITY = 0.20;
   const LTCG_RATE_EQUITY = 0.125;
+
+  // Historical RBI 91-Day Treasury Bill average annual yields (2013-2026)
+  // Prevents artificial negative Sortino on Liquid funds during low-rate regimes (e.g. 3.4% in 2020-21)
+  const INDIA_TBILL_91D_ANNUAL = {
+    2013: 0.088, 2014: 0.086, 2015: 0.077, 2016: 0.068, 2017: 0.062,
+    2018: 0.066, 2019: 0.059, 2020: 0.036, 2021: 0.034, 2022: 0.052,
+    2023: 0.069, 2024: 0.068, 2025: 0.063, 2026: 0.060,
+  };
+
+  // Official CBDT Cost Inflation Index (keyed by FY start year, e.g. 2023 = FY2023-24)
+  const INDIA_CII_BY_FY = {
+    2012: 200, 2013: 220, 2014: 240, 2015: 254, 2016: 264, 2017: 272,
+    2018: 280, 2019: 289, 2020: 301, 2021: 317, 2022: 331, 2023: 348,
+    2024: 363, 2025: 376, 2026: 390,
+  };
+
+  // Realistic annual Direct Index cost drag (cheapest Direct Index TER + median tracking difference)
+  // Applied to raw zero-cost Official NSE TRI series so active-vs-index comparisons are net-of-cost fair
+  const CATEGORY_INDEX_DRAG_ANNUAL = {
+    'Large Cap': 0.0030,
+    'Flexi Cap': 0.0040,
+    'Mid Cap': 0.0050,
+    'Small Cap': 0.0065,
+    'Hybrid / BAF': 0.0,
+    'Short Duration Debt': 0.0,
+    'Liquid & Arbitrage': 0.0,
+  };
+
+  function riskFreeAnnualForDate(iso, overrideAnnual) {
+    if (isNum(overrideAnnual)) return overrideAnnual;
+    if (!iso || iso.length < 4) return RISK_FREE_ANNUAL;
+    const yr = Number(iso.slice(0, 4));
+    if (yr <= 2013) return INDIA_TBILL_91D_ANNUAL[2013];
+    if (yr >= 2026) return INDIA_TBILL_91D_ANNUAL[2026];
+    return INDIA_TBILL_91D_ANNUAL[yr] || RISK_FREE_ANNUAL;
+  }
+
+  function financialYearStartYear(iso) {
+    const y = Number(iso.slice(0, 4));
+    const m = Number(iso.slice(5, 7));
+    return m >= 4 ? y : y - 1;
+  }
+
+  function ciiForFyStart(fyStart) {
+    if (fyStart <= 2012) return INDIA_CII_BY_FY[2012];
+    if (fyStart >= 2026) return INDIA_CII_BY_FY[2026];
+    return INDIA_CII_BY_FY[fyStart] || 363;
+  }
+
+  /**
+   * Build a realistic investable Direct Index baseline fund from an Official NSE TRI or proxy benchmark.
+   * Raw NSE TRI has 0.00% TER and 0.00% tracking error; subtracting realistic Direct Index TER + tracking
+   * difference prevents tilting every beat-rate and Strategy Lab verdict against active funds.
+   */
+  function buildInvestableIndexFund(bench, catMeta, indexFunds, earliestNeededIdx, lastIdx) {
+    const catId = catMeta.id;
+    const fullHistoryReal =
+      bench.source !== 'official_nse_tri' && Array.isArray(indexFunds)
+        ? indexFunds.find((f) => isNum(f.navs[earliestNeededIdx]) && isNum(f.navs[lastIdx]))
+        : null;
+    if (fullHistoryReal) {
+      return {
+        ...fullHistoryReal,
+        exitLoadPct: isNum(fullHistoryReal.exitLoadPct) ? fullHistoryReal.exitLoadPct : 0,
+        exitLoadMonths: isNum(fullHistoryReal.exitLoadMonths) ? fullHistoryReal.exitLoadMonths : 0,
+        annualDragPct: isNum(fullHistoryReal.ter) ? fullHistoryReal.ter : 0.25,
+      };
+    }
+
+    // Calibrate realistic annual drag for raw Official NSE TRI from category cheapest verified Direct Index TER + 0.10% TD
+    let annualDrag = CATEGORY_INDEX_DRAG_ANNUAL[catId] || 0;
+    if (bench.source === 'official_nse_tri') {
+      const verifiedIdxTers = (indexFunds || [])
+        .filter((f) => f.terVerified !== false && isNum(f.ter) && f.ter > 0 && f.ter < 1.0)
+        .map((f) => f.ter / 100);
+      if (verifiedIdxTers.length) {
+        const cheapestTer = Math.min(...verifiedIdxTers);
+        const estTd = catId === 'Small Cap' ? 0.0025 : catId === 'Mid Cap' ? 0.0015 : 0.0010;
+        annualDrag = Math.max(0.0020, Math.min(0.0085, cheapestTer + estTd));
+      }
+    }
+
+    const monthlyFactor = annualDrag > 0 ? Math.pow(1 - annualDrag, 1 / 12) : 1.0;
+    let cumDrag = 1.0;
+    const netNavs = bench.navs.map((v, i) => {
+      if (!isNum(v)) return null;
+      if (i > 0) cumDrag *= monthlyFactor;
+      return +(v * cumDrag).toFixed(4);
+    });
+
+    const dragLabel = annualDrag > 0 ? ` (net −${(annualDrag * 100).toFixed(2)}%/yr est. index cost)` : '';
+    return {
+      code: bench.id,
+      name: `${bench.name.replace(/\s*\(Official NSE TRI\)\s*/i, '')} Direct Index${dragLabel}`,
+      category: catId,
+      taxClass: catMeta.taxClass === 'mixed' ? 'equity' : catMeta.taxClass,
+      isIndex: true,
+      ter: +(annualDrag * 100).toFixed(2),
+      annualDragPct: +(annualDrag * 100).toFixed(2),
+      exitLoadPct: 0,
+      exitLoadMonths: 0,
+      navs: netNavs,
+    };
+  }
 
   // ---------- Low-level Math Helpers ----------
   function isNum(v) {
@@ -243,7 +348,7 @@
    * Zero look-ahead: `navs[asOfIdx + 1 ...]` is never read.
    */
   function computeFundMetrics(fund, benchNavs, dates, asOfIdx, riskFreeAnnual) {
-    const rf = isNum(riskFreeAnnual) ? riskFreeAnnual : RISK_FREE_ANNUAL;
+    const hasFixedRf = isNum(riskFreeAnnual);
     const navs = fund.navs;
     const endCap = isNum(asOfIdx) ? Math.min(asOfIdx, navs.length - 1) : navs.length - 1;
     const { first, last } = validBounds(navs, endCap);
@@ -265,63 +370,98 @@
         ? navs[last - 1] / navs[last - 12] - 1
         : NaN;
 
-    // Lookback window for risk stats (up to 60 months, min 12 months)
+    // Lookback window for trailing risk stats (up to 60 months = 5Y monthly)
     const riskStart = Math.max(first, last - 60);
+    const riskWindowMonths = last - riskStart;
     const fRets = [];
     const bRets = [];
+    const rfMonthlies = [];
     for (let i = riskStart + 1; i <= last; i++) {
       if (isNum(navs[i - 1]) && isNum(navs[i]) && isNum(benchNavs[i - 1]) && isNum(benchNavs[i])) {
         fRets.push(navs[i] / navs[i - 1] - 1);
         bRets.push(benchNavs[i] / benchNavs[i - 1] - 1);
+        const rfAnnI = riskFreeAnnualForDate(dates[i], hasFixedRf ? riskFreeAnnual : NaN);
+        rfMonthlies.push(Math.pow(1 + rfAnnI, 1 / 12) - 1);
       }
     }
 
-    const rfM = Math.pow(1 + rf, 1 / 12) - 1;
+    // Time-varying average 91-day T-Bill annualized risk-free rate over this exact risk window
+    const rfAvgAnn = rfMonthlies.length
+      ? Math.pow(1 + mean(rfMonthlies), 12) - 1
+      : riskFreeAnnualForDate(dates[last], hasFixedRf ? riskFreeAnnual : NaN);
     const annVol = stddev(fRets, true) * Math.sqrt(12);
     const annRetRiskWin = cagrFromValues(navs[riskStart], navs[last], last - riskStart);
-    const sharpe = annVol > 1e-9 ? (annRetRiskWin - rf) / annVol : NaN;
+    const sharpe = annVol > 1e-9 ? (annRetRiskWin - rfAvgAnn) / annVol : NaN;
 
-    // Downside deviation relative to monthly risk-free rate
+    // Downside deviation relative to month-matched 91-day T-Bill rate
     let downSqSum = 0;
     for (let i = 0; i < fRets.length; i++) {
-      const diff = fRets[i] - rfM;
+      const diff = fRets[i] - rfMonthlies[i];
       if (diff < 0) downSqSum += diff * diff;
     }
     const downDev = fRets.length > 1 ? Math.sqrt(downSqSum / fRets.length) * Math.sqrt(12) : 0;
-    const sortino = downDev > 1e-9 ? (annRetRiskWin - rf) / downDev : (annRetRiskWin > rf ? 4.0 : 0);
+    const sortino = downDev > 1e-9 ? (annRetRiskWin - rfAvgAnn) / downDev : (annRetRiskWin > rfAvgAnn ? 4.0 : 0);
 
-    // Max Drawdown, Recovery Months, Ulcer Index over riskStart..last
-    let peak = navs[riskStart];
-    let peakIdx = riskStart;
-    let maxDD = 0;
-    let maxRecoveryMonths = 0;
-    let ulcerSqSum = 0;
-    let ulcerCount = 0;
-    let inDrawdownStart = -1;
-
-    for (let i = riskStart; i <= last; i++) {
-      const v = navs[i];
-      if (!isNum(v)) continue;
-      if (v >= peak) {
-        if (inDrawdownStart !== -1) {
-          const rec = i - inDrawdownStart;
-          if (rec > maxRecoveryMonths) maxRecoveryMonths = rec;
-          inDrawdownStart = -1;
+    // Helper: compute Max Drawdown, Recovery Months, Ulcer Index on any [winStart .. last] slice
+    function computeDrawdownStats(winStart) {
+      let pk = navs[winStart];
+      let pkIdx = winStart;
+      let mdd = 0;
+      let maxRec = 0;
+      let uSq = 0;
+      let uCnt = 0;
+      let ddStart = -1;
+      for (let i = winStart; i <= last; i++) {
+        const v = navs[i];
+        if (!isNum(v)) continue;
+        if (v >= pk) {
+          if (ddStart !== -1) {
+            const rec = i - ddStart;
+            if (rec > maxRec) maxRec = rec;
+            ddStart = -1;
+          }
+          pk = v;
+          pkIdx = i;
+        } else {
+          if (ddStart === -1) ddStart = pkIdx;
+          const dd = v / pk - 1;
+          if (dd < mdd) mdd = dd;
+          const ddPct = dd * 100;
+          uSq += ddPct * ddPct;
+          const ongoingRec = i - ddStart;
+          if (ongoingRec > maxRec) maxRec = ongoingRec;
         }
-        peak = v;
-        peakIdx = i;
-      } else {
-        if (inDrawdownStart === -1) inDrawdownStart = peakIdx;
-        const dd = v / peak - 1; // negative
-        if (dd < maxDD) maxDD = dd;
-        const ddPct = dd * 100;
-        ulcerSqSum += ddPct * ddPct;
-        const ongoingRec = i - inDrawdownStart;
-        if (ongoingRec > maxRecoveryMonths) maxRecoveryMonths = ongoingRec;
+        uCnt++;
       }
-      ulcerCount++;
+      return {
+        maxDD: mdd,
+        maxRecoveryMonths: maxRec,
+        ulcerIndex: uCnt > 0 ? Math.sqrt(uSq / uCnt) : 0,
+      };
     }
-    const ulcerIndex = ulcerCount > 0 ? Math.sqrt(ulcerSqSum / ulcerCount) : 0;
+
+    const dd5Y = computeDrawdownStats(riskStart);
+    const ddFull = riskStart > first ? computeDrawdownStats(first) : dd5Y;
+    const maxDD = dd5Y.maxDD;
+    const maxRecoveryMonths = dd5Y.maxRecoveryMonths;
+    const ulcerIndex = dd5Y.ulcerIndex;
+    const fullMaxDD = ddFull.maxDD;
+    const fullMaxRecoveryMonths = ddFull.maxRecoveryMonths;
+
+    // Debt Credit-Event Detection: flag single-month NAV write-downs <= -3.0% on debt schemes (e.g. IL&FS, DHFL, Franklin)
+    const creditEvents = [];
+    if (fund.taxClass === 'debt' || fund.category === 'Short Duration Debt') {
+      for (let i = first + 1; i <= last; i++) {
+        const p0 = navs[i - 1];
+        const p1 = navs[i];
+        if (isNum(p0) && isNum(p1) && p0 > 0) {
+          const r = p1 / p0 - 1;
+          if (r <= -0.03 && r > -0.80) {
+            creditEvents.push({ date: dates[i].slice(0, 7), dropPct: +(r * 100).toFixed(1) });
+          }
+        }
+      }
+    }
 
     // Beta, R-squared, Tracking Error, Information Ratio, Upside/Downside Capture
     let beta = NaN;
@@ -370,7 +510,7 @@
       trackingError = stddev(activeRets, true) * Math.sqrt(12);
       const bAnnRet = cagrFromValues(benchNavs[riskStart], benchNavs[last], last - riskStart);
       if (isNum(beta) && isNum(bAnnRet)) {
-        jensenAlpha = annRetRiskWin - (rf + beta * (bAnnRet - rf));
+        jensenAlpha = annRetRiskWin - (rfAvgAnn + beta * (bAnnRet - rfAvgAnn));
       }
       if (trackingError > 1e-9 && isNum(bAnnRet)) {
         infoRatio = (annRetRiskWin - bAnnRet) / trackingError;
@@ -422,7 +562,24 @@
     const roll3Y = rollingStats(36);
     const roll5Y = rollingStats(60);
 
-    // Structural flags
+    // SEBI 2026 BER vs Total TER handling:
+    // For Arbitrage funds, Total TER includes ~1-2% annualized equity STT & futures brokerage;
+    // rank using BER (Base Expense Ratio) when available so Arbitrage isn't unfairly penalized vs Liquid!
+    const verifiedFee = fund.terVerified === false ? NaN : fund.ter;
+    const berVal = fund.terVerified === false ? NaN : (isNum(fund.ber) && fund.ber > 0 ? fund.ber : NaN);
+    const feeForRank =
+      fund.category === 'Liquid & Arbitrage' && isNum(berVal)
+        ? berVal
+        : verifiedFee;
+
+    // Active-Fee Closet Indexer detection (P1 #16):
+    // Catches closet indexers with R² > 0.94 & low tracking error (<3.2%) charging >=0.50% Direct fee
+    // OR an excessive fee per unit of active tracking risk (activeFeeRatio >= 15%).
+    const indexBaseTer = (CATEGORY_INDEX_DRAG_ANNUAL[fund.category] || 0.0025) * 100;
+    const activeFeeRatio =
+      isNum(feeForRank) && isNum(trackingError) && trackingError > 0.002
+        ? ((feeForRank - indexBaseTer) / (trackingError * 100)) * 100
+        : NaN;
     const isClosetIndexer =
       fund.terVerified !== false &&
       !fund.isIndex &&
@@ -431,7 +588,7 @@
       rSquared > 0.94 &&
       isNum(trackingError) &&
       trackingError < 0.032 &&
-      fund.ter >= 0.75;
+      (feeForRank >= 0.50 || (isNum(activeFeeRatio) && activeFeeRatio >= 15));
 
     const aumCapacityFlag =
       (fund.category === 'Small Cap' && fund.aumCr >= 30000) ||
@@ -451,13 +608,18 @@
       status: fund.status,
       isAliveAtAsOf,
       // An unverified fee is an assumed default, so it must not take part in ranking.
-      ter: fund.terVerified === false ? NaN : fund.ter,
+      ter: verifiedFee,
+      ber: berVal,
+      feeForRank,
       terVerified: fund.terVerified !== false,
       aumCr: fund.aumCr,
       managerTenureYrs: fund.managerTenureYrs,
       stressTestDays50Pct: fund.stressTestDays50Pct,
       taxClass: fund.taxClass,
       monthsAvailable,
+      insufficientHistory: monthsAvailable < 36,
+      riskWindowMonths,
+      rfAvgAnn,
       asOfDate: dates[last],
       trail1Y,
       trail3Y,
@@ -469,10 +631,14 @@
       sortino,
       maxDD,
       maxRecoveryMonths,
+      fullMaxDD,
+      fullMaxRecoveryMonths,
       ulcerIndex,
+      creditEvents,
       beta,
       rSquared,
       trackingError,
+      activeFeeRatio,
       infoRatio,
       jensenAlpha,
       upsideCapture,
@@ -614,16 +780,34 @@
   function rankCandidates(candidates, ruleId, customWeights) {
     if (!candidates.length) return [];
 
-    // Helper: cross-sectional z-score / percentile rank (0..1)
+    // Helper: cross-sectional percentile rank (0..1); returns NaN for missing metrics
+    // so young (<3Y) or unverified-fee funds do NOT receive a free neutral 0.5 median score.
     function pctRank(values, higherIsBetter) {
       const valid = values.map((v, i) => ({ v, i })).filter((x) => isNum(x.v));
-      const out = new Array(values.length).fill(0.5);
+      const out = new Array(values.length).fill(NaN);
+      if (valid.length === 1) {
+        out[valid[0].i] = 0.5;
+        return out;
+      }
       if (valid.length <= 1) return out;
       valid.sort((a, b) => (higherIsBetter ? a.v - b.v : b.v - a.v));
       for (let k = 0; k < valid.length; k++) {
         out[valid[k].i] = k / (valid.length - 1);
       }
       return out;
+    }
+
+    // Weighted average over ONLY available (finite) components so missing data is never silently padded with 0.5
+    function weightedAvailable(terms) {
+      let num = 0;
+      let den = 0;
+      for (const [w, val] of terms) {
+        if (w > 0 && isNum(val)) {
+          num += w * val;
+          den += w;
+        }
+      }
+      return den > 0 ? num / den : 0;
     }
 
     const rTrail3Y = pctRank(candidates.map((c) => c.metrics.trail3Y), true);
@@ -640,19 +824,35 @@
     const rDownCap = pctRank(candidates.map((c) => c.metrics.downsideCapture), false);
     const rVol = pctRank(candidates.map((c) => c.metrics.annVol), false);
     const rMaxDD = pctRank(candidates.map((c) => c.metrics.maxDD), true); // less negative is higher
-    const rTer = pctRank(candidates.map((c) => c.metrics.ter), false);
+    const rTer = pctRank(
+      candidates.map((c) => (isNum(c.metrics.feeForRank) ? c.metrics.feeForRank : c.metrics.ter)),
+      false
+    );
     const rMom = pctRank(candidates.map((c) => c.metrics.mom12Skip1), true);
 
     const scored = candidates.map((c, i) => {
       let score = 0;
+      const isComposite = ruleId !== 'trailing_3y' && ruleId !== 'momentum_regime';
       if (ruleId === 'trailing_3y') {
         score = isNum(c.metrics.trail3Y) ? c.metrics.trail3Y : -999;
       } else if (ruleId === 'rolling_consistency') {
-        score = 0.50 * rRollBeat[i] + 0.35 * rRollWorst[i] + 0.15 * rTer[i];
+        score = weightedAvailable([
+          [0.50, rRollBeat[i]],
+          [0.35, rRollWorst[i]],
+          [0.15, rTer[i]],
+        ]);
       } else if (ruleId === 'downside_protector') {
-        score = 0.45 * rDownCap[i] + 0.35 * rSortino[i] + 0.20 * rTer[i];
+        score = weightedAvailable([
+          [0.45, rDownCap[i]],
+          [0.35, rSortino[i]],
+          [0.20, rTer[i]],
+        ]);
       } else if (ruleId === 'low_vol') {
-        score = 0.50 * rVol[i] + 0.35 * rMaxDD[i] + 0.15 * rTer[i];
+        score = weightedAvailable([
+          [0.50, rVol[i]],
+          [0.35, rMaxDD[i]],
+          [0.15, rTer[i]],
+        ]);
       } else if (ruleId === 'momentum_regime') {
         score = isNum(c.metrics.mom12Skip1) ? c.metrics.mom12Skip1 : -999;
       } else if (ruleId === 'custom') {
@@ -664,23 +864,39 @@
           trail3Y: 5,
           lowVol: 0,
         };
-        const totalW =
-          (w.rollBeat || 0) +
-          (w.downCap || 0) +
-          (w.sortino || 0) +
-          (w.ter || 0) +
-          (w.trail3Y || 0) +
-          (w.lowVol || 0) || 1;
-        score =
-          ((w.rollBeat || 0) * (0.65 * rRollBeat[i] + 0.35 * rRollWorst[i]) +
-            (w.downCap || 0) * rDownCap[i] +
-            (w.sortino || 0) * rSortino[i] +
-            (w.ter || 0) * rTer[i] +
-            (w.trail3Y || 0) * (0.7 * rTrail3Y[i] + 0.3 * rTrail1Y[i]) +
-            (w.lowVol || 0) * (0.5 * rVol[i] + 0.5 * rMaxDD[i])) /
-          totalW;
+        const rollScore = weightedAvailable([
+          [0.65, rRollBeat[i]],
+          [0.35, rRollWorst[i]],
+        ]);
+        const hasRoll = isNum(rRollBeat[i]) || isNum(rRollWorst[i]);
+        const trailScore = weightedAvailable([
+          [0.7, rTrail3Y[i]],
+          [0.3, rTrail1Y[i]],
+        ]);
+        const hasTrail = isNum(rTrail3Y[i]) || isNum(rTrail1Y[i]);
+        const lowVolScore = weightedAvailable([
+          [0.5, rVol[i]],
+          [0.5, rMaxDD[i]],
+        ]);
+        const hasLowVol = isNum(rVol[i]) || isNum(rMaxDD[i]);
+        score = weightedAvailable([
+          [w.rollBeat || 0, hasRoll ? rollScore : NaN],
+          [w.downCap || 0, rDownCap[i]],
+          [w.sortino || 0, rSortino[i]],
+          [w.ter || 0, rTer[i]],
+          [w.trail3Y || 0, hasTrail ? trailScore : NaN],
+          [w.lowVol || 0, hasLowVol ? lowVolScore : NaN],
+        ]);
       } else {
-        score = 0.5 * rRollBeat[i] + 0.5 * rSortino[i];
+        score = weightedAvailable([
+          [0.5, rRollBeat[i]],
+          [0.5, rSortino[i]],
+        ]);
+      }
+      // Apply modest confidence discount for <3Y track records in composite rankings
+      // so newly-launched schemes without rolling 3Y evidence do not outrank proven peers.
+      if (isComposite && c.metrics.insufficientHistory) {
+        score *= 0.85;
       }
       return { fund: c.fund, metrics: c.metrics, score };
     });
@@ -702,7 +918,7 @@
       dates,
       startIdx,
       endIdx,
-      schedule, // Array<Array<FundLike>>
+      schedule, // Array<Array<FundLike | { fund: FundLike, weight: number }>>
       mode, // 'lumpsum' | 'sip'
       amount, // Lump sum INR or initial Monthly SIP INR
       stepUpPct = 0, // Annual SIP step-up % (e.g., 10 = +10% every 12 months)
@@ -711,17 +927,39 @@
       applyExitLoad,
       exitLoadPct,
       exitLoadMonths,
+      taxRegime = 'current', // 'current' (FY25-26 rules throughout) | 'historical' (rules at redemption date)
+      rebalanceAnnualWeights = false, // If true, rebalance multi-holding basket annually with real tax on trims
     } = options;
+
+    // Normalize target schedule entries into [{ fund, weight }] summing to 1.0
+    function normalizeTargets(rawTargets) {
+      if (!rawTargets || !rawTargets.length) return [];
+      const items = rawTargets.map((t) =>
+        t && t.fund ? { fund: t.fund, weight: Math.max(0, Number(t.weight) || 0) } : { fund: t, weight: 1 }
+      ).filter((x) => x.fund && x.weight > 0);
+      const sumW = items.reduce((s, x) => s + x.weight, 0) || 1;
+      return items.map((x) => ({ fund: x.fund, weight: x.weight / sumW }));
+    }
 
     // Portfolio holdings: Map<code, Array<{ buyIdx, units, nav, taxClass }>>
     const lotsByCode = new Map();
     const cashflows = [];
     const equityCurve = [];
-    const fyLtcgUsed = new Map(); // FY -> cumulative equity LTCG realized in that FY
+    const fyLtcgUsed = new Map(); // FY -> cumulative net equity LTCG applied against exemption in that FY
+
+    // Indian IT Act Section 70/74 Capital Loss Carry-Forward Queues (up to 8 FYs):
+    // STCL offsets BOTH STCG and LTCG; LTCL offsets ONLY LTCG.
+    const stclQueue = []; // [{ fyStart, amount }]
+    const ltclQueue = []; // [{ fyStart, amount }]
+    const fyTaxCredit = new Map(); // FY -> { stcgTaxPaid, stcgGainTaxed, ltcgTaxPaid, ltcgGainTaxed } for same-FY loss offset
+
+    // Locate Jan 2018 index once for 31 Jan 2018 Equity LTCG grandfathering (historical regime)
+    const jan2018Idx = dates.findIndex((d) => d >= '2018-01-01');
 
     let totalInvested = 0;
     let totalTaxPaid = 0;
     let totalExitLoadPaid = 0;
+    let totalLossesOffset = 0;
     let switchCount = 0;
     let cash = 0;
 
@@ -738,6 +976,26 @@
       return !isNum(fund.navs[idx]);
     }
 
+    function consumeLossQueue(queue, curFyStart, gainRemaining) {
+      let rem = gainRemaining;
+      let used = 0;
+      for (let i = 0; i < queue.length && rem > 1e-6; ) {
+        // Carry-forward expires after 8 assessment years
+        if (curFyStart - queue[i].fyStart > 8) {
+          queue.splice(i, 1);
+          continue;
+        }
+        const take = Math.min(queue[i].amount, rem);
+        queue[i].amount -= take;
+        rem -= take;
+        used += take;
+        if (queue[i].amount <= 1e-6) queue.splice(i, 1);
+        else i++;
+      }
+      totalLossesOffset += used;
+      return rem;
+    }
+
     function redeemCode(code, fundObj, idx, fraction) {
       const lots = lotsByCode.get(code);
       if (!lots || !lots.length) return 0;
@@ -747,42 +1005,152 @@
       const totalUnits = lots.reduce((s, l) => s + l.units, 0);
       let unitsToSell = fraction >= 0.999999 ? totalUnits : totalUnits * fraction;
       let netProceeds = 0;
-      const fy = financialYearKey(dates[idx]);
+      const sellDate = dates[idx];
+      const fy = financialYearKey(sellDate);
+      const curFyStart = financialYearStartYear(sellDate);
+
+      // Per-scheme exit load (overrides category default; Direct Index defaults to 0%)
+      const effExitPct = isNum(fundObj.exitLoadPct)
+        ? fundObj.exitLoadPct
+        : fundObj.isIndex
+          ? 0
+          : exitLoadPct;
+      const effExitMonths = isNum(fundObj.exitLoadMonths)
+        ? fundObj.exitLoadMonths
+        : fundObj.isIndex
+          ? 0
+          : exitLoadMonths;
 
       while (unitsToSell > 1e-10 && lots.length > 0) {
         const lot = lots[0];
         const take = Math.min(lot.units, unitsToSell);
         const heldMonths = idx - lot.buyIdx;
         const gross = take * nav;
-        const cost = take * lot.nav;
+        const buyDate = dates[lot.buyIdx];
+        let cost = take * lot.nav;
 
         // Exit load check (waived if forced liquidation due to scheme closure/merger)
         const forcedExit = isFundDeadAt(fundObj, idx);
         const load =
-          applyExitLoad && !forcedExit && exitLoadPct > 0 && heldMonths < exitLoadMonths
-            ? gross * (exitLoadPct / 100)
+          applyExitLoad && !forcedExit && effExitPct > 0 && heldMonths < effExitMonths
+            ? gross * (effExitPct / 100)
             : 0;
         totalExitLoadPaid += load;
 
-        const gain = gross - load - cost;
+        let effectiveGain = gross - load - cost;
+        let isLongTerm = lot.taxClass === 'debt' ? heldMonths >= 36 : heldMonths >= 12;
         let tax = 0;
-        if (applyTaxes && gain > 0) {
-          if (lot.taxClass === 'debt') {
-            tax = gain * (taxSlabPct / 100);
-          } else {
-            // Equity taxation (including Arbitrage & >=65% Hybrids)
-            if (heldMonths < 12) {
-              tax = gain * STCG_RATE_EQUITY;
+
+        if (applyTaxes) {
+          // Historical regime adjustments (grandfathering & CII debt indexation)
+          let stcgRate = STCG_RATE_EQUITY;
+          let ltcgRate = LTCG_RATE_EQUITY;
+          let ltcgExemption = LTCG_EXEMPTION_INR;
+          let debtUseIndexation = false;
+
+          if (taxRegime === 'historical') {
+            if (lot.taxClass !== 'debt') {
+              if (sellDate < '2018-04-01') {
+                stcgRate = 0.15;
+                ltcgRate = 0.0; // Equity LTCG was tax-free before April 2018
+                ltcgExemption = Infinity;
+              } else if (sellDate < '2024-07-23') {
+                stcgRate = 0.15;
+                ltcgRate = 0.10;
+                ltcgExemption = LTCG_EXEMPTION_HIST_INR;
+                // 31 Jan 2018 Grandfathering for equity lots purchased before Feb 2018
+                if (isLongTerm && buyDate < '2018-02-01' && jan2018Idx >= 0 && isNum(fundObj.navs[jan2018Idx])) {
+                  const fmvJan18 = fundObj.navs[jan2018Idx];
+                  const grandfatheredNav = Math.max(lot.nav, Math.min(fmvJan18, nav));
+                  effectiveGain = gross - load - take * grandfatheredNav;
+                }
+              }
             } else {
-              const used = fyLtcgUsed.get(fy) || 0;
-              const remExempt = Math.max(0, LTCG_EXEMPTION_INR - used);
-              const taxable = Math.max(0, gain - remExempt);
-              fyLtcgUsed.set(fy, used + gain);
-              tax = taxable * LTCG_RATE_EQUITY;
+              // Pre-April 2023 debt purchases held >=36m sold before 23 Jul 2024 received 20% with CII indexation
+              if (buyDate < '2023-04-01' && heldMonths >= 36 && sellDate < '2024-07-23') {
+                debtUseIndexation = true;
+                const ciiBuy = ciiForFyStart(financialYearStartYear(buyDate));
+                const ciiSell = ciiForFyStart(curFyStart);
+                const indexedCost = cost * (ciiSell / ciiBuy);
+                effectiveGain = gross - load - indexedCost;
+              }
+            }
+          }
+
+          if (effectiveGain < -1e-6) {
+            // Capital loss realized -> record for same-FY & up to 8-FY carry-forward offset
+            let lossAmt = Math.abs(effectiveGain);
+            const fyRec = fyTaxCredit.get(fy);
+            if (fyRec) {
+              // Immediate same-FY set-off against taxes already paid earlier in the same FY
+              if (!isLongTerm && fyRec.stcgTaxPaid > 0 && fyRec.stcgGainTaxed > 0) {
+                const effRate = fyRec.stcgTaxPaid / fyRec.stcgGainTaxed;
+                const off = Math.min(lossAmt, fyRec.stcgGainTaxed);
+                const refund = off * effRate;
+                tax -= refund;
+                fyRec.stcgGainTaxed -= off;
+                fyRec.stcgTaxPaid -= refund;
+                lossAmt -= off;
+                totalLossesOffset += off;
+              }
+              if (lossAmt > 1e-6 && fyRec.ltcgTaxPaid > 0 && fyRec.ltcgGainTaxed > 0) {
+                const effRate = fyRec.ltcgTaxPaid / fyRec.ltcgGainTaxed;
+                const off = Math.min(lossAmt, fyRec.ltcgGainTaxed);
+                const refund = off * effRate;
+                tax -= refund;
+                fyRec.ltcgGainTaxed -= off;
+                fyRec.ltcgTaxPaid -= refund;
+                lossAmt -= off;
+                totalLossesOffset += off;
+              }
+            }
+            if (lossAmt > 1e-6) {
+              if (isLongTerm) ltclQueue.push({ fyStart: curFyStart, amount: lossAmt });
+              else stclQueue.push({ fyStart: curFyStart, amount: lossAmt });
+            }
+          } else if (effectiveGain > 1e-6) {
+            let fyRec = fyTaxCredit.get(fy);
+            if (!fyRec) {
+              fyRec = { stcgTaxPaid: 0, stcgGainTaxed: 0, ltcgTaxPaid: 0, ltcgGainTaxed: 0 };
+              fyTaxCredit.set(fy, fyRec);
+            }
+            if (lot.taxClass === 'debt') {
+              if (debtUseIndexation) {
+                let netGain = consumeLossQueue(ltclQueue, curFyStart, effectiveGain);
+                netGain = consumeLossQueue(stclQueue, curFyStart, netGain);
+                tax = netGain * 0.20;
+                fyRec.ltcgGainTaxed += netGain;
+                fyRec.ltcgTaxPaid += tax;
+              } else {
+                const netGain = consumeLossQueue(stclQueue, curFyStart, effectiveGain);
+                tax = netGain * (taxSlabPct / 100);
+                fyRec.stcgGainTaxed += netGain;
+                fyRec.stcgTaxPaid += tax;
+              }
+            } else {
+              // Equity taxation (including Arbitrage & >=65% Hybrids)
+              if (!isLongTerm) {
+                const netGain = consumeLossQueue(stclQueue, curFyStart, effectiveGain);
+                tax = netGain * stcgRate;
+                fyRec.stcgGainTaxed += netGain;
+                fyRec.stcgTaxPaid += tax;
+              } else {
+                let netGain = consumeLossQueue(ltclQueue, curFyStart, effectiveGain);
+                netGain = consumeLossQueue(stclQueue, curFyStart, netGain);
+                if (ltcgRate > 0 && netGain > 0) {
+                  const used = fyLtcgUsed.get(fy) || 0;
+                  const remExempt = Math.max(0, ltcgExemption - used);
+                  const taxable = Math.max(0, netGain - remExempt);
+                  fyLtcgUsed.set(fy, used + netGain);
+                  tax = taxable * ltcgRate;
+                  fyRec.ltcgGainTaxed += taxable;
+                  fyRec.ltcgTaxPaid += tax;
+                }
+              }
             }
           }
         }
-        totalTaxPaid += tax;
+        totalTaxPaid = Math.max(0, totalTaxPaid + tax);
         netProceeds += gross - load - tax;
 
         lot.units -= take;
@@ -793,13 +1161,14 @@
       return netProceeds;
     }
 
-    function buyTargets(targets, idx, deployCash) {
-      if (!targets.length || deployCash <= 0) return;
-      const perTarget = deployCash / targets.length;
-      for (const fund of targets) {
+    function buyTargets(weightedTargets, idx, deployCash) {
+      if (!weightedTargets.length || deployCash <= 0) return;
+      for (const { fund, weight } of weightedTargets) {
+        const allocCash = deployCash * weight;
+        if (allocCash <= 1e-6) continue;
         const nav = getNavAt(fund, idx);
         if (!isNum(nav) || nav <= 0) continue;
-        const units = perTarget / nav;
+        const units = allocCash / nav;
         if (!lotsByCode.has(fund.code)) lotsByCode.set(fund.code, []);
         lotsByCode.get(fund.code).push({
           buyIdx: idx,
@@ -817,8 +1186,8 @@
 
     for (let step = 0; step <= endIdx - startIdx; step++) {
       const idx = startIdx + step;
-      const targets = schedule[step] || [];
-      for (const f of targets) fundMap.set(f.code, f);
+      const targets = normalizeTargets(schedule[step] || []);
+      for (const t of targets) fundMap.set(t.fund.code, t.fund);
 
       // 1. Fresh capital contribution (with optional annual SIP step-up)
       let contribThisStep = 0;
@@ -851,8 +1220,8 @@
       }
 
       // 3. If target selection changed (rebalance/switch), redeem holdings no longer in targets
-      const targetCodes = new Set(targets.map((f) => f.code));
-      const newCodesKey = targets.map((f) => f.code).sort().join('|');
+      const targetCodes = new Set(targets.map((t) => t.fund.code));
+      const newCodesKey = targets.map((t) => t.fund.code).sort().join('|');
       if (step > 0 && newCodesKey !== prevCodesKey) {
         for (const code of Array.from(lotsByCode.keys())) {
           if (!targetCodes.has(code)) {
@@ -863,6 +1232,52 @@
         }
       }
       prevCodesKey = newCodesKey;
+
+      // 3b. Optional annual drift-rebalance for multi-holding baskets (realizes actual tax on overweight trims)
+      if (rebalanceAnnualWeights && step > 0 && step % 12 === 0 && idx < endIdx && targets.length > 1) {
+        let portVal = cash;
+        const curValByCode = new Map();
+        for (const [code, lots] of lotsByCode.entries()) {
+          const fObj = fundMap.get(code);
+          const nav = getNavAt(fObj, idx);
+          const v = lots.reduce((s, l) => s + l.units, 0) * nav;
+          curValByCode.set(code, v);
+          portVal += v;
+        }
+        if (portVal > 1) {
+          // Trim overweight holdings first (paying exact FIFO tax)
+          for (const t of targets) {
+            const curV = curValByCode.get(t.fund.code) || 0;
+            const desiredV = portVal * t.weight;
+            if (curV > desiredV * 1.02) {
+              const frac = Math.min(1, (curV - desiredV) / curV);
+              cash += redeemCode(t.fund.code, t.fund, idx, frac);
+              switchCount++;
+            }
+          }
+          // Recompute shortfalls and top up underweight holdings
+          const deficits = [];
+          let defSum = 0;
+          for (const t of targets) {
+            const lots = lotsByCode.get(t.fund.code) || [];
+            const curV = lots.reduce((s, l) => s + l.units, 0) * getNavAt(t.fund, idx);
+            const desiredV = portVal * t.weight;
+            const diff = Math.max(0, desiredV - curV);
+            if (diff > 1) {
+              deficits.push({ fund: t.fund, weight: diff });
+              defSum += diff;
+            }
+          }
+          if (defSum > 0 && cash > 1) {
+            buyTargets(
+              deficits.map((d) => ({ fund: d.fund, weight: d.weight / defSum })),
+              idx,
+              cash
+            );
+            cash = 0;
+          }
+        }
+      }
 
       // 4. Deploy available cash into target funds
       if (cash > 1e-6 && targets.length > 0 && idx < endIdx) {
@@ -935,6 +1350,8 @@
       finalNetValue,
       totalTaxPaid,
       totalExitLoadPaid,
+      totalLossesOffset,
+      taxRegime,
       switchCount,
       xirrNet: xirr,
       xirrGross: cagrGross,
@@ -970,6 +1387,7 @@
       taxSlabPct = 30,
       applyTaxes = true,
       applyExitLoad = true,
+      taxRegime = 'current', // 'current' | 'historical'
       includeDeadFunds = true,
       customWeights = null,
       cohortStepMonths = 3,
@@ -991,21 +1409,9 @@
     const catFunds = dataset.funds.filter((f) => f.category === categoryId);
     const activeCatFunds = catFunds.filter((f) => !f.isIndex);
     const indexFunds = catFunds.filter((f) => f.isIndex);
-    // Use official NSE TRI benchmark series whenever available OR if index funds launched after the earliest cohort
+    // Realistic net-of-cost Investable Direct Index baseline (deducts realistic TER + tracking difference from raw TRI)
     const earliestNeeded = Math.min(n - 1, lookbackMonths);
-    const fullHistoryIndexFund =
-      bench.source === 'official_nse_tri'
-        ? null
-        : indexFunds.find((f) => isNum(f.navs[earliestNeeded]) && isNum(f.navs[n - 1]));
-    const indexFund = fullHistoryIndexFund || {
-      code: bench.id,
-      name: bench.name,
-      category: categoryId,
-      taxClass: catMeta.taxClass === 'mixed' ? 'equity' : catMeta.taxClass,
-      isIndex: true,
-      ter: 0.20,
-      navs: bench.navs,
-    };
+    const indexFund = buildInvestableIndexFund(bench, catMeta, indexFunds, earliestNeeded, n - 1);
 
     // Valid cohort start indices: need `lookbackMonths` prior history and `hMonths` forward horizon
     const startIndices = [];
@@ -1017,6 +1423,10 @@
       if (lookbackMonths + 12 < n) startIndices.push(lookbackMonths);
       else throw new Error('Insufficient historical length for selected horizon.');
     }
+
+    // Effective number of non-overlapping independent periods across the tested span
+    const testedSpanMonths = Math.max(hMonths, (startIndices[startIndices.length - 1] + hMonths) - startIndices[0]);
+    const independentPeriods = +(testedSpanMonths / hMonths).toFixed(1);
 
     // Precompute point-in-time metrics cache: Map<t, Array<{ fund, metrics }>>
     const pitCache = new Map();
@@ -1091,6 +1501,7 @@
           taxSlabPct,
           applyTaxes,
           applyExitLoad,
+          taxRegime,
           exitLoadPct: catMeta.exitLoadPct,
           exitLoadMonths: catMeta.exitLoadMonths,
         });
@@ -1206,13 +1617,21 @@
         if (isNum(icRet)) retICs.push(icRet);
         if (isNum(icDD)) ddICs.push(icDD);
       }
+      const avgIC = retICs.length ? mean(retICs) : 0;
+      const sdIC = retICs.length > 1 ? stddev(retICs, true) : 0;
+      // Overlapping-window adjusted effective N prevents inflated t-stats from quarterly overlapping horizons
+      const nEff = Math.max(2, Math.min(retICs.length, independentPeriods));
+      const icTStat = sdIC > 1e-6 ? avgIC / (sdIC / Math.sqrt(nEff)) : 0;
       return {
         id: sig.id,
         label: sig.label,
-        avgReturnIC: retICs.length ? mean(retICs) : 0,
+        avgReturnIC: avgIC,
+        icTStat: +icTStat.toFixed(2),
+        isSignificant: Math.abs(icTStat) >= 1.96,
         positiveReturnHitPct: retICs.length ? (retICs.filter((v) => v > 0).length / retICs.length) * 100 : 50,
         avgSafetyIC: ddICs.length ? mean(ddICs) : 0,
         cohortsEvaluated: retICs.length,
+        effectiveN: +nEff.toFixed(1),
       };
     });
 
@@ -1222,6 +1641,9 @@
       config: {
         categoryId,
         benchmarkName: bench.name,
+        benchmarkSource: bench.source || 'live_amfi_proxy',
+        indexBaselineName: indexFund.name,
+        indexAnnualDragPct: indexFund.annualDragPct || 0,
         horizonYears,
         topN,
         mode,
@@ -1230,10 +1652,12 @@
         taxSlabPct,
         applyTaxes,
         applyExitLoad,
+        taxRegime,
         includeDeadFunds,
       },
       cohortRange: {
         count: startIndices.length,
+        independentPeriods,
         firstStart: dates[startIndices[0]],
         lastStart: dates[startIndices[startIndices.length - 1]],
         lastEnd: dates[Math.min(n - 1, startIndices[startIndices.length - 1] + hMonths)],
@@ -1254,6 +1678,7 @@
       taxSlabPct = 30,
       applyTaxes = true,
       applyExitLoad = true,
+      taxRegime = 'current',
       exitTriggerAlphaPct = -1.5, // Switch to index if 3Y rolling alpha < -1.5% for 4 consecutive quarters
     } = options;
 
@@ -1281,20 +1706,9 @@
     peerMetricsAtEntry.sort((a, b) => b.trail3Y - a.trail3Y);
     const entryRank3Y = peerMetricsAtEntry.findIndex((m) => m.code === fund.code) + 1;
 
-    // 2. Buy-and-Hold simulation of chosen fund vs Index vs Category Peer Median
-    // Always use Official NSE TRI benchmark if available, OR only pick a Direct Index fund that actually existed on `entryIdx`
-    // (prevents newly-launched index funds with null pre-launch NAVs from flat-lining at Rs 0!)
-    const eligibleIndexFund =
-      bench.source === 'official_nse_tri'
-        ? null
-        : dataset.funds.find((f) => f.category === fund.category && f.isIndex && isNum(f.navs[entryIdx]) && isNum(f.navs[endIdx]));
-    const indexFund = eligibleIndexFund || {
-      code: bench.id,
-      name: bench.name,
-      category: fund.category,
-      taxClass: catMeta.taxClass === 'mixed' ? 'equity' : catMeta.taxClass,
-      navs: bench.navs,
-    };
+    // 2. Buy-and-Hold simulation of chosen fund vs realistic Investable Direct Index
+    const catIndexFunds = dataset.funds.filter((f) => f.category === fund.category && f.isIndex);
+    const indexFund = buildInvestableIndexFund(bench, catMeta, catIndexFunds, entryIdx, endIdx);
 
     const steps = endIdx - entryIdx + 1;
     const holdSchedule = Array.from({ length: steps }, () => [fund]);
@@ -1311,6 +1725,7 @@
       taxSlabPct,
       applyTaxes,
       applyExitLoad,
+      taxRegime,
       exitLoadPct: catMeta.exitLoadPct,
       exitLoadMonths: catMeta.exitLoadMonths,
     });
@@ -1326,8 +1741,9 @@
       taxSlabPct,
       applyTaxes,
       applyExitLoad,
-      exitLoadPct: catMeta.exitLoadPct,
-      exitLoadMonths: catMeta.exitLoadMonths,
+      taxRegime,
+      exitLoadPct: 0,
+      exitLoadMonths: 0,
     });
 
     // 3. Counterfactual Review Trigger Rule:
@@ -1370,6 +1786,7 @@
       taxSlabPct,
       applyTaxes,
       applyExitLoad,
+      taxRegime,
       exitLoadPct: catMeta.exitLoadPct,
       exitLoadMonths: catMeta.exitLoadMonths,
     });
@@ -1431,6 +1848,10 @@
     return {
       fund,
       benchmarkName: bench.name,
+      benchmarkSource: bench.source || 'live_amfi_proxy',
+      indexBaselineName: indexFund.name,
+      indexAnnualDragPct: indexFund.annualDragPct || 0,
+      taxRegime,
       entryDate: dates[entryIdx],
       endDate: dates[endIdx],
       monthsHeld: endIdx - entryIdx,
@@ -1735,11 +2156,13 @@
         const whyPoints = [];
         const watchOuts = [];
 
-        const feePerLakh = Math.round(f.ter * 1000);
+        const displayFee =
+          slot.category === 'Liquid & Arbitrage' && isNum(m.ber) ? m.ber : f.ter;
+        const feePerLakh = Math.round(displayFee * 1000);
         const feeKnown = f.terVerified !== false;
         if (f.isIndex) {
           if (feeKnown) whyPoints.push(
-            `Ultra-low fee (${f.ter.toFixed(2)}% = ₹${feePerLakh}/yr per ₹1 Lakh) — beats most high-fee active funds over long horizons by avoiding cost drag.`
+            `Ultra-low fee (${displayFee.toFixed(2)}% = ₹${feePerLakh}/yr per ₹1 Lakh) — beats most high-fee active funds over long horizons by avoiding cost drag.`
           );
           whyPoints.push(
             `Zero manager risk or style drift — automatically tracks ${bench.name}.`
@@ -1779,8 +2202,12 @@
               `Tax advantage for your ${taxSlabPct}% slab: taxed like equity (20% STCG / 12.5% LTCG) instead of ${taxSlabPct}% debt slab rate.`
             );
           }
-          if (feeKnown && f.ter <= 0.75) {
-            whyPoints.push(`Reasonable Direct-plan cost (${f.ter.toFixed(2)}% = ₹${feePerLakh}/yr per ₹1 Lakh).`);
+          if (feeKnown && displayFee <= 0.75) {
+            const berNote =
+              slot.category === 'Liquid & Arbitrage' && isNum(m.ber) && f.ter - m.ber >= 0.40
+                ? ` base fee (${f.ter.toFixed(2)}% SEBI Total TER incl. STT/trading)`
+                : '';
+            whyPoints.push(`Reasonable Direct-plan cost (${displayFee.toFixed(2)}% = ₹${feePerLakh}/yr per ₹1 Lakh${berNote}).`);
           }
         }
 
@@ -1790,6 +2217,12 @@
             'The annual fee for this fund could not be verified from scheme disclosures, so fees played no part in its ranking. Check the latest factsheet.'
           );
         }
+        if (m.creditEvents && m.creditEvents.length > 0) {
+          const worstEv = m.creditEvents.reduce((a, b) => (b.dropPct < a.dropPct ? b : a), m.creditEvents[0]);
+          watchOuts.push(
+            `Past debt credit write-down detected (${worstEv.dropPct}% in ${worstEv.date}) — review current credit quality before parking safe money.`
+          );
+        }
         if (m.aumCapacityFlag !== 'Healthy') {
           watchOuts.push(
             `Large fund size (₹${f.aumCr.toLocaleString('en-IN')} Cr) — deploying huge capital in ${f.category} stocks can slow future outperformance.`
@@ -1797,12 +2230,12 @@
         }
         if (m.isClosetIndexer) {
           watchOuts.push(
-            `Closet indexer warning (R² = ${m.rSquared.toFixed(2)}) — behaves very closely to the index while charging ${f.ter.toFixed(2)}%.`
+            `Closet indexer warning (R² = ${m.rSquared.toFixed(2)}) — behaves very closely to the index while charging ${displayFee.toFixed(2)}%.`
           );
         }
-        if (Number.isFinite(m.maxDD) && m.maxDD < -0.32) {
+        if (Number.isFinite(m.fullMaxDD) && m.fullMaxDD < -0.32) {
           watchOuts.push(
-            `Expect temporary drops: worst historical fall was ${(m.maxDD * 100).toFixed(0)}% (took ${m.maxRecoveryMonths} months to recover).`
+            `Expect temporary drops: worst full-history monthly fall was ${(m.fullMaxDD * 100).toFixed(0)}% (took ${m.fullMaxRecoveryMonths} months to recover).`
           );
         }
         if (Number.isFinite(m.downsideCapture) && m.downsideCapture > 105 && f.taxClass === 'equity') {
@@ -1830,12 +2263,17 @@
           roleTag: p.roleTag,
           resilienceScore: Math.round(p.score * 100),
           ter: f.ter,
+          ber: isNum(m.ber) ? m.ber : null,
+          displayFee,
           terVerified: feeKnown,
           aumCr: f.aumCr,
           roll3YMedian: m.roll3Y ? m.roll3Y.median : m.sinceInception,
           roll3YBeatPct: m.roll3Y ? m.roll3Y.beatRatePct : NaN,
           downsideCapture: m.downsideCapture,
           maxDD: m.maxDD,
+          fullMaxDD: m.fullMaxDD,
+          creditEvents: m.creditEvents || [],
+          insufficientHistory: !!m.insufficientHistory,
           whyPoints: whyPoints.slice(0, 3),
           watchOuts: watchOuts.slice(0, 2),
         };
@@ -2177,6 +2615,7 @@
       stepUpPct = 0,
       taxSlabPct = 30,
       applyTaxes = true,
+      taxRegime = 'current',
     } = options || {};
 
     const dates = dataset.dates;
@@ -2204,67 +2643,92 @@
       throw new Error('Selected funds need at least 12 months of overlapping history to stress-test together.');
     }
 
-    // Build rebalanced monthly blended NAV series (base 100) for the basket
-    const basketNavs = new Array(dates.length).fill(null);
-    basketNavs[startIdx] = 100.0;
-    for (let i = startIdx + 1; i <= endIdx; i++) {
-      let r = 0;
-      for (const h of normHoldings) {
-        const p0 = h.fund.navs[i - 1];
-        const p1 = h.fund.navs[i];
-        if (isNum(p0) && isNum(p1) && p0 > 0) r += h.weight * (p1 / p0 - 1);
+    // Build weight-matched category benchmarks (so debt/hybrid baskets aren't blindly judged vs Nifty 500 TRI!)
+    const benchLegs = [];
+    const benchByCat = new Map();
+    for (const h of normHoldings) {
+      const catMeta = dataset.categories.find((c) => c.id === h.fund.category) || dataset.categories[0];
+      if (!benchByCat.has(catMeta.id)) {
+        const rawB = dataset.benchmarks[catMeta.benchmarkId];
+        const catIdxFunds = dataset.funds.filter((f) => f.category === catMeta.id && f.isIndex);
+        benchByCat.set(catMeta.id, buildInvestableIndexFund(rawB, catMeta, catIdxFunds, startIdx, endIdx));
       }
-      basketNavs[i] = basketNavs[i - 1] * (1 + r);
+      benchLegs.push({ fund: benchByCat.get(catMeta.id), weight: h.weight });
     }
 
-    const debtWeight = normHoldings
-      .filter((h) => h.fund.taxClass === 'debt')
-      .reduce((s, h) => s + h.weight, 0);
-    const basketFund = {
-      code: 'USER_BASKET',
-      name: 'Your Combined Portfolio',
-      taxClass: debtWeight > 0.5 ? 'debt' : 'equity',
-      navs: basketNavs,
-    };
+    // Deduplicate benchmark legs by code for cleaner simulation
+    const benchLegMap = new Map();
+    for (const leg of benchLegs) {
+      const prev = benchLegMap.get(leg.fund.code);
+      if (prev) prev.weight += leg.weight;
+      else benchLegMap.set(leg.fund.code, { fund: leg.fund, weight: leg.weight });
+    }
+    const blendedBenchTargets = Array.from(benchLegMap.values());
+    const blendedBenchName =
+      blendedBenchTargets.length === 1
+        ? blendedBenchTargets[0].fund.name
+        : `Blended Index (${blendedBenchTargets.map((b) => `${Math.round(b.weight * 100)}% ${b.fund.category}`).join(' + ')})`;
 
-    const bench = dataset.benchmarks.NIFTY500_TRI || Object.values(dataset.benchmarks)[0];
-    const benchFund = {
-      code: bench.id,
-      name: bench.name,
-      taxClass: 'equity',
-      navs: bench.navs,
-    };
-
+    // Simulate true multi-holding basket: each holding keeps its OWN taxClass (equity vs debt)
+    // and rebalances annually with exact FIFO capital gains taxes on overweight trims!
     const steps = endIdx - startIdx + 1;
+    const basketTargets = normHoldings.map((h) => ({ fund: h.fund, weight: h.weight }));
     const basketSim = simulatePortfolioPath({
       dates,
       startIdx,
       endIdx,
-      schedule: Array.from({ length: steps }, () => [basketFund]),
+      schedule: Array.from({ length: steps }, () => basketTargets),
       mode,
       amount,
       stepUpPct,
       taxSlabPct,
       applyTaxes,
       applyExitLoad: false,
+      taxRegime,
       exitLoadPct: 0,
       exitLoadMonths: 0,
+      rebalanceAnnualWeights: true,
     });
 
     const benchSim = simulatePortfolioPath({
       dates,
       startIdx,
       endIdx,
-      schedule: Array.from({ length: steps }, () => [benchFund]),
+      schedule: Array.from({ length: steps }, () => blendedBenchTargets),
       mode,
       amount,
       stepUpPct,
       taxSlabPct,
       applyTaxes,
       applyExitLoad: false,
+      taxRegime,
       exitLoadPct: 0,
       exitLoadMonths: 0,
+      rebalanceAnnualWeights: true,
     });
+
+    // Build annual-rebalanced unitized price indices for Crash Episode Scorecard
+    const basketNavs = new Array(dates.length).fill(null);
+    const benchNavs = new Array(dates.length).fill(null);
+    basketNavs[startIdx] = 100.0;
+    benchNavs[startIdx] = 100.0;
+    for (let i = startIdx + 1; i <= endIdx; i++) {
+      let rBasket = 0;
+      for (const h of normHoldings) {
+        const p0 = h.fund.navs[i - 1];
+        const p1 = h.fund.navs[i];
+        if (isNum(p0) && isNum(p1) && p0 > 0) rBasket += h.weight * (p1 / p0 - 1);
+      }
+      basketNavs[i] = basketNavs[i - 1] * (1 + rBasket);
+
+      let rBench = 0;
+      for (const b of blendedBenchTargets) {
+        const p0 = b.fund.navs[i - 1];
+        const p1 = b.fund.navs[i];
+        if (isNum(p0) && isNum(p1) && p0 > 0) rBench += b.weight * (p1 / p0 - 1);
+      }
+      benchNavs[i] = benchNavs[i - 1] * (1 + rBench);
+    }
 
     // Compute weighted-average standalone Max DD to quantify true diversification benefit
     let weightedStandaloneDD = 0;
@@ -2282,15 +2746,15 @@
       weightedStandaloneDD += h.weight * mdd;
     }
 
-    // Episode-by-episode Indian Crash Scorecard
+    // Episode-by-episode Indian Crash Scorecard vs weight-blended benchmark
     const crashScorecard = [];
     for (const ep of INDIA_CRASH_EPISODES) {
       const sI = dates.findIndex((d) => d >= ep.start);
       const eI = dates.findIndex((d) => d >= ep.end);
       if (sI === -1 || eI === -1 || sI < startIdx || eI > endIdx) continue;
-      if (!isNum(basketNavs[sI]) || !isNum(basketNavs[eI]) || !isNum(bench.navs[sI]) || !isNum(bench.navs[eI])) continue;
+      if (!isNum(basketNavs[sI]) || !isNum(basketNavs[eI]) || !isNum(benchNavs[sI]) || !isNum(benchNavs[eI])) continue;
       const bRet = basketNavs[eI] / basketNavs[sI] - 1;
-      const idxRet = bench.navs[eI] / bench.navs[sI] - 1;
+      const idxRet = benchNavs[eI] / benchNavs[sI] - 1;
       crashScorecard.push({
         id: ep.id,
         name: ep.name,
@@ -2305,8 +2769,14 @@
       startDate: dates[startIdx],
       endDate: dates[endIdx],
       months: endIdx - startIdx,
-      benchmarkName: bench.name,
-      holdings: normHoldings.map((h) => ({ code: h.fund.code, name: h.fund.name, weightPct: Math.round(h.weight * 100) })),
+      benchmarkName: blendedBenchName,
+      rebalanceMode: 'Annual (tax-realized)',
+      holdings: normHoldings.map((h) => ({
+        code: h.fund.code,
+        name: h.fund.name,
+        taxClass: h.fund.taxClass,
+        weightPct: Math.round(h.weight * 100),
+      })),
       basketSim,
       benchSim,
       weightedStandaloneDD,
@@ -2328,27 +2798,36 @@
       stepUpPct = 10,
       horizonYears = 10,
       expectedCagrPct = 12.0,
+      stampDutyPct = 0.005, // 0.005% Indian mutual fund purchase stamp duty on rebuy
+      settlementDragPct = 0.05, // ~0.05% avg T+1/T+2 out-of-market price slippage on rebuy
+      historicalNavs = null, // Optional real Nifty 500 TRI monthly NAV array for real-history simulation
     } = options || {};
 
-    const years = Math.max(2, Math.min(25, Math.round(horizonYears)));
+    const useHistory = Array.isArray(historicalNavs) && historicalNavs.length >= 25;
+    const years = useHistory
+      ? Math.max(2, Math.min(Math.round(horizonYears), Math.floor((historicalNavs.length - 1) / 12)))
+      : Math.max(2, Math.min(25, Math.round(horizonYears)));
     const rAnn = Math.max(0.01, expectedCagrPct / 100);
     const rMo = Math.pow(1 + rAnn, 1 / 12) - 1;
     const totalMonths = years * 12;
+    const histStart = useHistory ? historicalNavs.length - 1 - totalMonths : 0;
+    const frictionRate = Math.max(0, (Number(stampDutyPct) || 0) + (Number(settlementDragPct) || 0)) / 100;
 
-    // Track exact monthly equity lots for BOTH paths (same gross portfolio value, different cost basis!)
     let grossVal = 0;
     let totalInvested = 0;
     let steppedUpBasis = 0;
     let totalHarvestedExempt = 0;
+    let totalFrictionCost = 0;
     const yearlyLedger = [];
 
-    // FIFO lots for BOTH paths (same gross portfolio value & STCG/LTCG clock; Path B steps up cost basis each year)
-    const lots = []; // Path B (with harvesting)
+    const lots = []; // Path B (with harvesting + friction)
     const noHarvestLots = []; // Path A (untouched until exit)
-    let nav = 100.0;
+    let nav = useHistory ? historicalNavs[histStart] : 100.0;
 
     for (let m = 0; m < totalMonths; m++) {
-      if (m > 0) nav *= 1 + rMo;
+      if (m > 0) {
+        nav = useHistory ? historicalNavs[histStart + m] : nav * (1 + rMo);
+      }
 
       let contrib = 0;
       if (mode === 'lumpsum') {
@@ -2369,8 +2848,8 @@
       const yearNum = Math.floor(m / 12) + 1;
       if (isYearEnd && yearNum < years) {
         let harvestedThisYear = 0;
+        let frictionThisYear = 0;
         let remainingAllowance = LTCG_EXEMPTION_INR;
-        // Eligible lots: held >= 12 months AND in profit
         for (const lot of lots) {
           if (remainingAllowance <= 1) break;
           if (m - lot.month < 12) continue;
@@ -2378,38 +2857,45 @@
           if (gainPerUnit <= 0) continue;
           const lotGain = lot.units * gainPerUnit;
           if (lotGain <= remainingAllowance) {
-            // Sell & immediately rebuy entire lot -> cost basis steps up to current nav!
+            const sellProceeds = lot.units * nav;
+            const friction = sellProceeds * frictionRate;
+            frictionThisYear += friction;
+            lot.units = Math.max(0, (sellProceeds - friction) / nav);
             harvestedThisYear += lotGain;
             steppedUpBasis += lotGain;
             remainingAllowance -= lotGain;
             lot.costNav = nav;
-            lot.month = m; // new holding clock starts on rebuy
+            lot.month = m;
           } else {
-            // Partial harvest: split lot
             const unitsToHarvest = remainingAllowance / gainPerUnit;
+            const sellProceeds = unitsToHarvest * nav;
+            const friction = sellProceeds * frictionRate;
+            frictionThisYear += friction;
             lot.units -= unitsToHarvest;
-            lots.push({ month: m, units: unitsToHarvest, costNav: nav });
+            lots.push({ month: m, units: Math.max(0, (sellProceeds - friction) / nav), costNav: nav });
             harvestedThisYear += remainingAllowance;
             steppedUpBasis += remainingAllowance;
             remainingAllowance = 0;
           }
         }
         totalHarvestedExempt += harvestedThisYear;
+        totalFrictionCost += frictionThisYear;
         const curGross = lots.reduce((s, l) => s + l.units * nav, 0);
         yearlyLedger.push({
           year: yearNum,
           portfolioValue: curGross,
           harvestedGain: harvestedThisYear,
-          taxSavedThatYear: harvestedThisYear * LTCG_RATE_EQUITY,
+          frictionCost: frictionThisYear,
+          taxSavedThatYear: Math.max(0, harvestedThisYear * LTCG_RATE_EQUITY - frictionThisYear),
         });
       }
     }
 
     // Final redemption at end of horizonYears
-    nav *= 1 + rMo;
+    nav = useHistory ? historicalNavs[histStart + totalMonths] : nav * (1 + rMo);
+    const noHarvestGross = noHarvestLots.reduce((s, l) => s + l.units * nav, 0);
     grossVal = lots.reduce((s, l) => s + l.units * nav, 0);
 
-    // Path A: No Harvesting (untouched until exit; exact same FIFO 12m STCG/LTCG split)
     const noHarvestLtcg = noHarvestLots
       .filter((l) => totalMonths - l.month >= 12)
       .reduce((s, l) => s + Math.max(0, l.units * (nav - l.costNav)), 0);
@@ -2420,7 +2906,6 @@
       Math.max(0, noHarvestLtcg - LTCG_EXEMPTION_INR) * LTCG_RATE_EQUITY +
       noHarvestStcg * STCG_RATE_EQUITY;
 
-    // Path B: With Annual Harvesting (cost basis stepped up each year; remaining final-year gain also gets Rs 1.25L exemption)
     const finalLtcg = lots
       .filter((l) => totalMonths - l.month >= 12)
       .reduce((s, l) => s + Math.max(0, l.units * (nav - l.costNav)), 0);
@@ -2431,18 +2916,23 @@
       Math.max(0, finalLtcg - LTCG_EXEMPTION_INR) * LTCG_RATE_EQUITY +
       finalStcg * STCG_RATE_EQUITY;
 
-    const safeHarvestTax = Math.min(harvestTax, noHarvestTax);
-    const taxSaved = Math.max(0, noHarvestTax - safeHarvestTax);
+    const noHarvestNet = noHarvestGross - noHarvestTax;
+    const harvestNet = grossVal - harvestTax;
+    const taxSaved = Math.max(0, harvestNet - noHarvestNet);
 
     return {
+      modeSource: useHistory ? 'historical_tri' : 'constant_cagr',
+      yearsSimulated: years,
       totalInvested,
-      finalGrossValue: grossVal,
+      finalGrossValue: noHarvestGross,
+      harvestGrossValue: grossVal,
       totalHarvestedExempt,
+      totalFrictionCost,
       noHarvestTax,
-      harvestTax: safeHarvestTax,
+      harvestTax,
       taxSaved,
-      noHarvestNet: grossVal - noHarvestTax,
-      harvestNet: grossVal - safeHarvestTax,
+      noHarvestNet,
+      harvestNet,
       yearlyLedger,
     };
   }

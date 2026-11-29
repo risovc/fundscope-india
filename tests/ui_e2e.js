@@ -646,6 +646,121 @@ async function run() {
       await cdp.screenshot('v8_tab1_beat_label_clean.png');
     });
 
+    await check('v2.4 Deep Audit: Tablet (768px) & Mobile (390px) header/nav, validation, deep-link, sub-styles & focus trap', async () => {
+      // 1. Tablet 768px: single-row header does NOT overlap provenance banner
+      await cdp.setViewport(768, 1024);
+      await sleep(120);
+      const tab768 = await cdp.evalJs(`
+        window.FundScopeApp.switchTab('tab-guide');
+        document.getElementById('provenanceBanner').classList.remove('hidden');
+        window.scrollTo(0, 0);
+        const hRect = document.querySelector('.app-header').getBoundingClientRect();
+        const bRect = document.getElementById('provenanceBanner').getBoundingClientRect();
+        const ov = document.documentElement.scrollWidth - window.innerWidth;
+        return { headerH: hRect.height, headerBottom: hRect.bottom, bannerTop: bRect.top, ov };
+      `);
+      if (tab768.headerH > 64 || tab768.bannerTop < tab768.headerBottom - 2 || tab768.ov > 2) {
+        throw new Error(`Tablet 768px layout check failed: ${JSON.stringify(tab768)}`);
+      }
+      await cdp.screenshot('v9_tablet_768_clean.png');
+
+      // 2. Mobile 390px: hamburger menu opens full non-clipped nav ("How It Works" intact!)
+      await cdp.setViewport(390, 844);
+      await sleep(120);
+      const mob390 = await cdp.evalJs(`
+        document.getElementById('btnMobileMenu').click();
+        const navOpen = document.getElementById('workflowBar').classList.contains('nav-open');
+        const howBtn = Array.from(document.querySelectorAll('#workflowBar .tab-btn')).find((b) => /How It Works/i.test(b.textContent));
+        const howRect = howBtn ? howBtn.getBoundingClientRect() : null;
+        const ov = document.documentElement.scrollWidth - window.innerWidth;
+        return { navOpen, howVisible: !!howRect && howRect.width > 120 && howRect.right <= 392, ov };
+      `);
+      if (!mob390.navOpen || !mob390.howVisible || mob390.ov > 2) {
+        throw new Error(`Mobile 390px nav check failed: ${JSON.stringify(mob390)}`);
+      }
+      await cdp.screenshot('v9_mobile_390_menu.png');
+      await cdp.evalJs(`document.getElementById('btnMobileMenu').click();`);
+
+      // 3. Desktop 1280px: inline validation, handoff to sub-wf, SEBI sub-style pills, CSV export, Tax Regime, Skip link & Focus trap
+      await cdp.setViewport(1280, 900);
+      await sleep(120);
+      const v24 = await cdp.evalJs(`
+        // Skip link present
+        const hasSkip = !!document.querySelector('a.skip-link[href="#mainContent"]');
+
+        // Inline input validation on -5000 SIP -> shows error, blur syncs displayed value
+        window.FundScopeApp.switchTab('tab-guide');
+        const amtInp = document.getElementById('gdAmount');
+        amtInp.value = '-5000';
+        amtInp.dispatchEvent(new Event('input'));
+        const errShown = !document.getElementById('gdAmountError').classList.contains('hidden');
+        amtInp.dispatchEvent(new Event('blur'));
+        const syncedVal = parseFloat(amtInp.value);
+
+        // Tab 2: default Min Track Record option is 3Y, SEBI sub-style pills on Hybrid / BAF, CSV export button
+        window.FundScopeApp.switchTab('tab-screener');
+        const defaultMinYrsAttr = document.querySelector('#fltMinYears option[selected]')?.value || '';
+        document.getElementById('scrCategory').value = 'Hybrid / BAF';
+        document.getElementById('scrCategory').dispatchEvent(new Event('change'));
+        const subPills = document.querySelectorAll('#scrSubStyleBar .substyle-pill').length;
+        const hasCsvBtn = !!document.getElementById('btnExportScreenerCsv');
+
+        // Handoff bug fix: open sub-stress first, go back to Compare, click "Test Custom Rule Out-of-Sample" -> MUST land on sub-wf!
+        window.FundScopeApp.switchTab('tab-backtest');
+        window.FundScopeApp.switchTab3Sub('sub-stress');
+        window.FundScopeApp.switchTab('tab-screener');
+        document.getElementById('btnSendRuleToBacktest').click();
+        const landedOnWf = document.getElementById('sub-wf').classList.contains('active');
+
+        // Tax regime toggle on Strategies & Backtracker + Historical TRI on Tax Harvester
+        const wfTaxRegimeOk = !!document.getElementById('wfTaxRegime') && document.getElementById('wfTaxRegime').options.length === 2;
+        const btTaxRegimeOk = !!document.getElementById('btTaxRegime') && document.getElementById('btTaxRegime').options.length === 2;
+        const txHistOk = !!document.getElementById('txModelMode') && document.getElementById('txModelMode').options.length === 2;
+        const cohortMeta = document.getElementById('wfCohortMeta').textContent;
+
+        // Focus trap inside Global Search modal on Shift+Tab
+        window.FundScopeApp.openGlobalSearch();
+        const modal = document.getElementById('globalSearchModal');
+        document.getElementById('btnCloseGlobalSearch').focus();
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+        const focusInside = modal.contains(document.activeElement);
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+        return {
+          hasSkip, errShown, syncedVal, defaultMinYrsAttr, subPills, hasCsvBtn,
+          landedOnWf, wfTaxRegimeOk, btTaxRegimeOk, txHistOk,
+          hasIndepPeriods: /independent/i.test(cohortMeta), focusInside,
+          hashHasTab: /tab=/.test(window.location.hash),
+        };
+      `);
+      if (
+        !v24.hasSkip || !v24.errShown || v24.syncedVal < 1000 ||
+        v24.defaultMinYrsAttr !== '3' || v24.subPills < 2 || !v24.hasCsvBtn ||
+        !v24.landedOnWf || !v24.wfTaxRegimeOk || !v24.btTaxRegimeOk || !v24.txHistOk ||
+        !v24.hasIndepPeriods || !v24.focusInside || !v24.hashHasTab
+      ) {
+        throw new Error(`v2.4 Deep Audit UI check failed: ${JSON.stringify(v24)}`);
+      }
+      await sleep(100);
+      await cdp.screenshot('v9_desktop_1280_strategies_v24.png');
+
+      // 4. Deep-link full reload test: set hash + hard reload and verify restoration + fresh default Min Track Record = 3
+      await cdp.evalJs(`window.location.hash = 'tab=tab-screener&cat=Flexi+Cap&drawer=FC_ACT_01';`);
+      await cdp.send('Page.reload', { ignoreCache: true });
+      await sleep(1600);
+      const deepRestored = await cdp.evalJs(`
+        return {
+          scrActive: document.getElementById('tab-screener').classList.contains('active'),
+          drawerOpen: !document.getElementById('fundDrawerBackdrop').classList.contains('hidden'),
+          drawerHasFullDd: /Max DD \\(5Y \\/ Full\\)/i.test(document.getElementById('drawerBody').innerText),
+          freshMinYrs: document.getElementById('fltMinYears').value,
+        };
+      `);
+      if (!deepRestored.scrActive || !deepRestored.drawerOpen || !deepRestored.drawerHasFullDd || deepRestored.freshMinYrs !== '3') {
+        throw new Error(`Deep-link reload check failed: ${JSON.stringify(deepRestored)}`);
+      }
+    });
+
     await check('Zero console errors or uncaught JS exceptions', async () => {
       if (cdp.errors.length) throw new Error(cdp.errors.join(' | '));
     });

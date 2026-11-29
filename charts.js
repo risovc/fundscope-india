@@ -268,11 +268,12 @@
       const retColor = s.avgReturnIC >= 0 ? 'var(--accent)' : 'var(--red)';
       const safColor = s.avgSafetyIC >= 0 ? 'var(--green)' : 'var(--amber)';
 
+      const tStr = Number.isFinite(s.icTStat) ? ` t=${s.icTStat >= 0 ? '+' : ''}${s.icTStat.toFixed(1)}${s.isSignificant ? '*' : ''}` : '';
       svg += `
         <text x="${pad.left - 10}" y="${(yBase + 16).toFixed(1)}" text-anchor="end" fill="var(--text-primary)" font-size="11.5" font-weight="500">${esc(s.label)}</text>
         <rect x="${rx1.toFixed(1)}" y="${(yBase + 4).toFixed(1)}" width="${rw.toFixed(1)}" height="9" rx="3" fill="${retColor}" />
         <rect x="${sx1.toFixed(1)}" y="${(yBase + 15).toFixed(1)}" width="${sw.toFixed(1)}" height="8" rx="3" fill="${safColor}" opacity="0.85" />
-        <text x="${(s.avgReturnIC >= 0 ? retX + 4 : retX - 4).toFixed(1)}" y="${(yBase + 12).toFixed(1)}" text-anchor="${s.avgReturnIC >= 0 ? 'start' : 'end'}" fill="var(--text-muted)" font-size="9.5" font-family="var(--font-mono)">${s.avgReturnIC >= 0 ? '+' : ''}${s.avgReturnIC.toFixed(2)}</text>
+        <text x="${(s.avgReturnIC >= 0 ? retX + 4 : retX - 4).toFixed(1)}" y="${(yBase + 12).toFixed(1)}" text-anchor="${s.avgReturnIC >= 0 ? 'start' : 'end'}" fill="var(--text-muted)" font-size="9.2" font-family="var(--font-mono)">${s.avgReturnIC >= 0 ? '+' : ''}${s.avgReturnIC.toFixed(2)}${tStr}</text>
       `;
     });
 
@@ -284,6 +285,7 @@
         <span class="legend-item"><span class="legend-dot" style="background:var(--accent)"></span>Future Return IC (+)</span>
         <span class="legend-item"><span class="legend-dot" style="background:var(--red)"></span>Future Return IC (− Mean-Reverting)</span>
         <span class="legend-item"><span class="legend-dot" style="background:var(--green)"></span>Future Drawdown Protection IC</span>
+        <span class="legend-item">* |t| ≥ 1.96 (adjusted for overlapping horizons)</span>
       </div>
     `;
   }

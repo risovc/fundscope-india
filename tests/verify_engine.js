@@ -446,5 +446,99 @@ check('Liquid & Arbitrage outlier guard: 100x face-value consolidation spike can
   assert.ok(rec.projection.optimistic.xirrNet < 0.15, `Expected sane <15% post-tax XIRR, got ${rec.projection.optimistic.xirrNet}`);
 });
 
+check('P0 #2: Investable Direct Index baseline deducts realistic annual cost drag from raw Official NSE TRI', () => {
+  const copy = JSON.parse(JSON.stringify(dataset));
+  const fcCat = copy.categories.find((c) => c.id === 'Flexi Cap');
+  copy.benchmarks[fcCat.benchmarkId].source = 'official_nse_tri';
+  const wf = E.runWalkForwardBacktest(copy, {
+    categoryId: 'Flexi Cap',
+    horizonYears: 5,
+    mode: 'lumpsum',
+    amount: 500000,
+    applyTaxes: false,
+  });
+  assert.ok(wf.config.indexAnnualDragPct >= 0.20 && wf.config.indexAnnualDragPct <= 0.85, `Expected realistic drag, got ${wf.config.indexAnnualDragPct}`);
+  assert.ok(wf.cohortRange.independentPeriods >= 1 && wf.cohortRange.independentPeriods < wf.cohortRange.count);
+  assert.ok(wf.signalIC.every((s) => Number.isFinite(s.icTStat)));
+});
+
+check('P0 #3 & P3 #3: computeFundMetrics exposes both 5Y and Full-History Max DD + Debt Credit Events', () => {
+  const copy = JSON.parse(JSON.stringify(dataset));
+  const debtFund = copy.funds.find((f) => f.category === 'Short Duration Debt');
+  const debtCat = copy.categories.find((c) => c.id === 'Short Duration Debt');
+  const debtBench = copy.benchmarks[debtCat.benchmarkId];
+  // Inject a -6.5% IL&FS-style credit write-down in month 24 (more than 5Y ago!)
+  for (let i = 24; i < debtFund.navs.length; i++) {
+    if (Number.isFinite(debtFund.navs[i])) debtFund.navs[i] *= 0.935;
+  }
+  const m = E.computeFundMetrics(debtFund, debtBench.navs, copy.dates, copy.dates.length - 1);
+  assert.ok(m.fullMaxDD <= m.maxDD + 1e-9, `Full MaxDD (${m.fullMaxDD}) should be <= 5Y MaxDD (${m.maxDD})`);
+  assert.ok(m.creditEvents.length >= 1, `Expected credit event detected for -6.5% write-down`);
+  assert.ok(m.creditEvents[0].dropPct <= -3.0);
+});
+
+check('P0 #4: Historical Indian tax regime applies pre-2018 tax-free equity LTCG & 10% pre-Jul 2024 vs 12.5% current', () => {
+  const dates = [];
+  const navs = [];
+  for (let y = 2014; y <= 2017; y++) {
+    for (let m = 1; m <= 12; m++) {
+      dates.push(`${y}-${String(m).padStart(2, '0')}-01`);
+      navs.push(100 * Math.pow(1.015, dates.length - 1));
+    }
+  }
+  const f = { code: 'EQ1', taxClass: 'equity', isIndex: false, navs };
+  const sched = Array.from({ length: dates.length }, () => [f]);
+  const curSim = E.simulatePortfolioPath({
+    dates, startIdx: 0, endIdx: dates.length - 1, schedule: sched,
+    mode: 'lumpsum', amount: 1000000, taxSlabPct: 30, applyTaxes: true, applyExitLoad: false,
+    exitLoadPct: 0, exitLoadMonths: 0, taxRegime: 'current',
+  });
+  const histSim = E.simulatePortfolioPath({
+    dates, startIdx: 0, endIdx: dates.length - 1, schedule: sched,
+    mode: 'lumpsum', amount: 1000000, taxSlabPct: 30, applyTaxes: true, applyExitLoad: false,
+    exitLoadPct: 0, exitLoadMonths: 0, taxRegime: 'historical',
+  });
+  assert.ok(curSim.totalTaxPaid > 50000, `Expected significant FY25-26 LTCG tax, got ${curSim.totalTaxPaid}`);
+  assert.strictEqual(histSim.totalTaxPaid, 0, `Expected 0 pre-Apr 2018 equity LTCG tax, got ${histSim.totalTaxPaid}`);
+});
+
+check('P0 #5 & #7: Section 70/74 capital loss offset reduces switching tax & Direct Index respects 0% exit load', () => {
+  const dates = [];
+  for (let m = 0; m < 18; m++) {
+    const y = 2024 + Math.floor(m / 12);
+    const mo = (m % 12) + 1;
+    dates.push(`${y}-${String(mo).padStart(2, '0')}-01`);
+  }
+  // Fund A drops 20% in month 4 (loss realized on switch), Fund B gains 30% by month 10 (STCG)
+  const navA = dates.map((_, i) => (i < 4 ? 100 : 80));
+  const navB = dates.map((_, i) => (i <= 4 ? 100 : 100 + (i - 4) * 5));
+  const fA = { code: 'A', taxClass: 'equity', isIndex: true, exitLoadPct: 0, exitLoadMonths: 0, navs: navA };
+  const fB = { code: 'B', taxClass: 'equity', isIndex: true, exitLoadPct: 0, exitLoadMonths: 0, navs: navB };
+  const sched = dates.map((_, i) => (i < 4 ? [fA] : [fB]));
+  const sim = E.simulatePortfolioPath({
+    dates, startIdx: 0, endIdx: 10, schedule: sched,
+    mode: 'lumpsum', amount: 500000, taxSlabPct: 30, applyTaxes: true, applyExitLoad: true,
+    exitLoadPct: 1, exitLoadMonths: 12, taxRegime: 'current',
+  });
+  assert.strictEqual(sim.totalExitLoadPaid, 0, `Direct Index must pay 0 exit load, got ${sim.totalExitLoadPaid}`);
+  assert.ok(sim.totalLossesOffset > 90000, `Expected ~Rs 1L STCL offset against subsequent STCG, got ${sim.totalLossesOffset}`);
+});
+
+check('P1 #15: Tax Harvester supports Real Historical Nifty 500 TRI mode & accounts for stamp duty / T+2 friction', () => {
+  const n500 = dataset.benchmarks.NIFTY500_TRI.navs.filter((v) => Number.isFinite(v) && v > 0);
+  const tx = E.simulateTaxHarvesting({
+    mode: 'sip',
+    amount: 25000,
+    stepUpPct: 10,
+    horizonYears: 10,
+    historicalNavs: n500,
+    stampDutyPct: 0.005,
+    settlementDragPct: 0.05,
+  });
+  assert.strictEqual(tx.modeSource, 'historical_tri');
+  assert.ok(tx.totalFrictionCost > 0, 'Expected positive stamp duty + settlement drag');
+  assert.ok(tx.taxSaved > 20000, `Expected real historical tax savings, got ${tx.taxSaved}`);
+});
+
 console.log(`\nSummary: ${passed} passed, ${failed} failed.`);
 process.exit(failed > 0 ? 1 : 0);

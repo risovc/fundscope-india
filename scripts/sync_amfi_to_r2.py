@@ -45,7 +45,7 @@ AMFI_NAVALL_URLS = (
 )
 MFAPI_BASE_URL = "https://api.mfapi.in/mf"
 KUVERA_MIRROR_URL = "https://mf.captnemo.in/kuvera"
-KUVERA_SCHEMA_VERSION = 2  # v2: Kuvera AUM is strictly INR Millions (÷10 -> Cr); full non-clipped fund manager names
+KUVERA_SCHEMA_VERSION = 3  # v3: INR Millions->Cr AUM, full managers, SEBI 2026 BER+TER & per-scheme exit loads
 AMFI_TER_CSV_URL = "https://raw.githubusercontent.com/captn3m0/india-mutual-fund-ter-tracker/main/data.csv"
 
 # Established Indian AMCs prioritized in fast `curated` mode (exact matching against official AMFI AMC headers)
@@ -97,6 +97,9 @@ def map_sebi_header_to_category(header: str, scheme_name: str) -> str | None:
     if "small cap" in h:
         return "Small Cap"
     if "index" in h:
+        # Exclude ELSS / Tax-Saver (3-year lock-in), ETFs, and Fund-of-Funds from plain open-ended index buckets
+        if any(ex in n or ex in h for ex in ("elss", "tax saver", "taxsaver", "fof", "fund of fund", "etf")):
+            return None
         if "nifty 50" in n and "next" not in n and "500" not in n and "equal" not in n and "value" not in n and "momentum" not in n:
             return "Large Cap"
         if "nifty 500" in n and "momentum" not in n and "value" not in n and "multicap" not in n:
@@ -199,7 +202,20 @@ def parse_navall_text(raw_text: str) -> dict[str, dict]:
         is_growth = ("growth" in ol) if ol else ("growth" in nl)
         if not (is_direct and is_growth):
             continue
-        bad_terms = ("idcw", "dividend", "bonus", "payout", "segregated", "unclaimed")
+        bad_terms = (
+            "idcw",
+            "dividend",
+            "bonus",
+            "payout",
+            "segregated",
+            "unclaimed",
+            "institutional",
+            "wholesale",
+            "suspended",
+            "elss",
+            "tax saver",
+            "taxsaver",
+        )
         if any(bad in nl or bad in ol for bad in bad_terms):
             continue
 
@@ -311,8 +327,44 @@ def select_curated_codes(live_map: dict[str, dict], max_per_cat: int = 10) -> li
     return selected
 
 
+def parse_exit_load_text(raw_text: str) -> tuple[float | None, int | None, str]:
+    """
+    Parse Kuvera / AMC exit_load string (e.g. 'Nil', '0.25% if redeemed within 30 days',
+    '1% if redeemed within 1 year') into (exitLoadPct, exitLoadMonths, cleanNote).
+    """
+    txt = " ".join(str(raw_text or "").split()).strip()
+    if not txt:
+        return None, None, ""
+    low = txt.lower()
+    if low in ("nil", "none", "0", "0%", "no exit load", "nil.") or low.startswith("nil "):
+        return 0.0, 0, "Nil"
+
+    pct_m = re.search(r"(\d+(?:\.\d+)?)\s*%", low)
+    if not pct_m:
+        return None, None, txt[:110]
+    pct = round(float(pct_m.group(1)), 3)
+    if pct <= 0:
+        return 0.0, 0, "Nil"
+
+    months = 12
+    yr_m = re.search(r"(\d+(?:\.\d+)?)\s*(?:year|yr)", low)
+    mo_m = re.search(r"(\d+)\s*(?:month|mth)", low)
+    day_m = re.search(r"(\d+)\s*day", low)
+    if yr_m:
+        months = max(1, int(round(float(yr_m.group(1)) * 12)))
+    elif mo_m:
+        months = max(1, int(mo_m.group(1)))
+    elif day_m:
+        days = int(day_m.group(1))
+        if days <= 7:
+            # 7-day graded liquid exit load (max 0.007%) is negligible on monthly grids
+            return 0.0, 0, f"Graded {pct}% (<={days}d)"
+        months = max(1, int(round(days / 30.0)))
+    return pct, months, txt[:110]
+
+
 def parse_kuvera_meta(payload: dict | list) -> dict:
-    """Extract real TER, AUM (Cr), and full Fund Manager list from mf.captnemo.in/kuvera/{ISIN} response."""
+    """Extract real TER, AUM (Cr), Exit Load, and full Fund Manager list from mf.captnemo.in/kuvera/{ISIN} response."""
     obj = payload[0] if isinstance(payload, list) and payload else (payload if isinstance(payload, dict) else {})
     if not obj:
         return {}
@@ -337,6 +389,14 @@ def parse_kuvera_meta(payload: dict | list) -> dict:
                     break
             except (ValueError, TypeError):
                 pass
+    if obj.get("exit_load") not in (None, ""):
+        el_pct, el_mo, el_note = parse_exit_load_text(str(obj["exit_load"]))
+        if el_pct is not None:
+            out["exitLoadPct"] = el_pct
+        if el_mo is not None:
+            out["exitLoadMonths"] = el_mo
+        if el_note:
+            out["exitLoadNote"] = el_note
     if obj.get("fund_manager"):
         raw_mgr = " ".join(str(obj["fund_manager"]).split()).strip(" ;,")
         if len(raw_mgr) > 240:
@@ -745,18 +805,21 @@ def _safe_float(raw: str) -> float | None:
 def parse_bulk_amfi_ter_csv(csv_text: str) -> dict:
     """
     Parse bulk AMFI daily TER CSV (legacy v1 wide, SEBI 2026 v2 breakup wide, OR tall Plan=Direct)
-    into { 'by_isin': {isin: ter}, 'by_name': {norm_key: ter}, 'token_index': [(first_tok, frozenset_toks, ter)] }.
+    into { 'by_isin': {isin: {ter, ber}}, 'by_name': {norm_key: {ter, ber}}, 'token_index': [(first_tok, frozenset_toks, rec)] }.
+    Separates SEBI 2026 Base Expense Ratio (`ber`) from STT/brokerage-inclusive Total TER (`ter`).
     """
-    by_isin: dict[str, float] = {}
-    by_name: dict[str, float] = {}
+    by_isin: dict[str, dict] = {}
+    by_name: dict[str, dict] = {}
     reader = csv.reader(io.StringIO(csv_text))
     header = None
     idx_name = -1
     idx_code = -1
     idx_plan = -1
     idx_dir_total = -1
+    idx_dir_ber = -1
     idx_dir_parts: list[int] = []
     idx_generic_total = -1
+    idx_generic_ber = -1
     idx_generic_parts: list[int] = []
 
     for row in reader:
@@ -775,16 +838,25 @@ def parse_bulk_amfi_ter_csv(csv_text: str) -> dict:
                 elif "direct" in col:
                     if ("total" in col and ("ter" in col or "expense" in col)) or col.strip() in ("direct ter", "direct plan ter"):
                         idx_dir_total = i
-                    elif any(k in col for k in ("base", "ber", "brokerage", "transaction", "statutory", "gst", "additional")):
+                    elif "base" in col or re.search(r"\bber\b", col):
+                        idx_dir_ber = i
+                        idx_dir_parts.append(i)
+                    elif any(k in col for k in ("brokerage", "transaction", "statutory", "gst", "additional")):
                         idx_dir_parts.append(i)
                 elif "regular" not in col:
                     if "total ter" in col or col.strip() in ("ter", "total expense ratio"):
                         idx_generic_total = i
-                    elif any(k in col for k in ("base ter", "base expense", "ber", "brokerage", "transaction", "statutory", "gst")):
+                    elif "base ter" in col or "base expense" in col or re.search(r"\bber\b", col):
+                        idx_generic_ber = i
+                        idx_generic_parts.append(i)
+                    elif any(k in col for k in ("brokerage", "transaction", "statutory", "gst")):
                         idx_generic_parts.append(i)
             if idx_name >= 0 and (idx_dir_total >= 0 or idx_dir_parts or idx_generic_total >= 0 or idx_generic_parts):
                 header = cells
-                print(f"[TER] Detected CSV header ({len(cells)} cols): {cells[:10]}", flush=True)
+                print(
+                    f"[TER] Detected CSV header ({len(cells)} cols, total_col={idx_dir_total}, ber_col={idx_dir_ber}): {cells[:10]}",
+                    flush=True,
+                )
             continue
 
         if idx_name >= len(cells):
@@ -796,6 +868,16 @@ def parse_bulk_amfi_ter_csv(csv_text: str) -> dict:
                 continue
 
         ter_val: float | None = None
+        ber_val: float | None = None
+        if idx_dir_ber >= 0 and idx_dir_ber < len(cells):
+            bv = _safe_float(cells[idx_dir_ber])
+            if bv is not None and 0.01 <= bv <= 3.0:
+                ber_val = round(bv, 2)
+        elif idx_generic_ber >= 0 and idx_generic_ber < len(cells) and (idx_plan >= 0 or "direct" in cells[idx_name].lower()):
+            bv = _safe_float(cells[idx_generic_ber])
+            if bv is not None and 0.01 <= bv <= 3.0:
+                ber_val = round(bv, 2)
+
         if idx_dir_total >= 0 and idx_dir_total < len(cells):
             ter_val = _safe_float(cells[idx_dir_total])
         if ter_val is None and idx_dir_parts:
@@ -804,7 +886,6 @@ def parse_bulk_amfi_ter_csv(csv_text: str) -> dict:
             if valid_parts:
                 ter_val = sum(valid_parts)
         if ter_val is None and idx_generic_total >= 0 and idx_generic_total < len(cells):
-            # In tall layout or Direct-only file
             if idx_plan >= 0 or "direct" in cells[idx_name].lower():
                 ter_val = _safe_float(cells[idx_generic_total])
         if ter_val is None and idx_generic_parts and (idx_plan >= 0 or "direct" in cells[idx_name].lower()):
@@ -816,14 +897,17 @@ def parse_bulk_amfi_ter_csv(csv_text: str) -> dict:
         if ter_val is None or not (0.01 <= ter_val <= 3.5):
             continue
         ter_val = round(ter_val, 2)
+        if ber_val is not None and ber_val > ter_val + 0.02:
+            ber_val = None
+        entry = {"ter": ter_val, "ber": ber_val}
 
         key = normalize_scheme_key(cells[idx_name])
         if key:
-            by_name[key] = ter_val
+            by_name[key] = entry
         if idx_code >= 0 and idx_code < len(cells):
             cval = cells[idx_code].strip().upper()
             if cval.startswith("INF") and len(cval) >= 10:
-                by_isin[cval] = ter_val
+                by_isin[cval] = entry
 
     token_index = []
     for k, v in by_name.items():
@@ -834,16 +918,18 @@ def parse_bulk_amfi_ter_csv(csv_text: str) -> dict:
     return {"by_isin": by_isin, "by_name": by_name, "token_index": token_index}
 
 
-def match_ter_from_index(ter_index: dict, scheme_name: str, isin: str = "") -> float | None:
-    """Match a scheme's Direct TER via ISIN -> exact normalized stem -> AMC-scoped token overlap (>=85%)."""
+def match_ter_from_index(ter_index: dict, scheme_name: str, isin: str = "") -> dict | None:
+    """Match a scheme's Direct {ter, ber} via ISIN -> exact normalized stem -> AMC-scoped token overlap (>=85%)."""
     if not ter_index:
         return None
     if isin and isin.upper() in ter_index.get("by_isin", {}):
-        return ter_index["by_isin"][isin.upper()]
+        val = ter_index["by_isin"][isin.upper()]
+        return val if isinstance(val, dict) else {"ter": val, "ber": None}
     norm = normalize_scheme_key(scheme_name)
     by_name = ter_index.get("by_name", {})
     if norm in by_name:
-        return by_name[norm]
+        val = by_name[norm]
+        return val if isinstance(val, dict) else {"ter": val, "ber": None}
 
     toks = [t for t in norm.split() if len(t) > 1 and t != "fund"]
     if len(toks) < 2:
@@ -851,8 +937,8 @@ def match_ter_from_index(ter_index: dict, scheme_name: str, isin: str = "") -> f
     first_tok = toks[0]
     tset = frozenset(toks)
     best_score = 0.0
-    best_ter: float | None = None
-    for cand_first, cand_set, cand_ter in ter_index.get("token_index", []):
+    best_val = None
+    for cand_first, cand_set, cand_val in ter_index.get("token_index", []):
         if cand_first != first_tok:
             continue
         inter = len(tset & cand_set)
@@ -864,13 +950,15 @@ def match_ter_from_index(ter_index: dict, scheme_name: str, isin: str = "") -> f
         score = max(jaccard, contain * 0.92 if abs(len(tset) - len(cand_set)) <= 1 else 0.0)
         if score > best_score:
             best_score = score
-            best_ter = cand_ter
-    return best_ter if best_score >= 0.85 else None
+            best_val = cand_val
+    if best_score < 0.85 or best_val is None:
+        return None
+    return best_val if isinstance(best_val, dict) else {"ter": best_val, "ber": None}
 
 
 def fetch_amfi_ter_api_fallback() -> dict:
     """Direct fallback to official AMFI TER JSON API if bulk CSV is unavailable or empty."""
-    by_name: dict[str, float] = {}
+    by_name: dict[str, dict] = {}
     try:
         amcs = json.loads(http_get_text("https://www.amfiindia.com/api/populate-mf", retries=2, timeout=20))
         if not isinstance(amcs, list):
@@ -900,8 +988,16 @@ def fetch_amfi_ter_api_fallback() -> dict:
                             or _safe_float(r.get("DirectPlanTotalTER"))
                             or _safe_float(r.get("Direct_TER"))
                         )
+                        ber_val = (
+                            _safe_float(r.get("Direct_Base_TER"))
+                            or _safe_float(r.get("DirectPlanBaseTER"))
+                            or _safe_float(r.get("Direct_BER"))
+                        )
                         if nm and dt_val and 0.01 <= dt_val <= 3.5:
-                            by_name[normalize_scheme_key(nm)] = round(dt_val, 2)
+                            by_name[normalize_scheme_key(nm)] = {
+                                "ter": round(dt_val, 2),
+                                "ber": round(ber_val, 2) if (ber_val and 0.01 <= ber_val <= dt_val + 0.02) else None,
+                            }
                     break
                 except Exception:
                     continue
@@ -1044,6 +1140,69 @@ def build_benchmark_series(bid: str, cat: dict, funds: list[dict], dates: list[s
     }
 
 
+def is_disqualified_scheme_name(name: str) -> bool:
+    """Return True for ELSS lock-in funds, institutional/wholesale/unclaimed clones, or IDCW options."""
+    nl = str(name or "").lower()
+    disqualified = (
+        "elss",
+        "tax saver",
+        "taxsaver",
+        "institutional",
+        "wholesale",
+        "unclaimed",
+        "suspended",
+        "segregated",
+        "bonus",
+        "idcw",
+        "dividend",
+        "payout",
+    )
+    return any(term in nl for term in disqualified)
+
+
+def deduplicate_funds(funds: list[dict]) -> list[dict]:
+    """
+    Deduplicate schemes sharing the same non-empty ISIN or the same (category, normalized core stem)
+    so institutional/duplicate AMFI plan codes (e.g. Invesco Liquid x5, Sundaram Small Cap x2)
+    do not skew category averages, peer ranks, or scheme counts.
+    """
+    def rank_key(f: dict) -> tuple:
+        valid_cnt = sum(1 for v in (f.get("navs") or []) if v is not None)
+        return (
+            1 if f.get("status") == "active" else 0,
+            1 if len(str(f.get("isin") or "")) >= 10 else 0,
+            float(f.get("aumCr") or 0),
+            valid_cnt,
+            -len(str(f.get("name") or "")),
+        )
+
+    ordered = sorted(funds, key=rank_key, reverse=True)
+    seen_isin: set[str] = set()
+    seen_cat_stem: set[tuple[str, str]] = set()
+    kept: list[dict] = []
+    dropped = 0
+
+    for f in ordered:
+        isin = str(f.get("isin") or "").strip().upper()
+        stem = normalize_scheme_key(f.get("name", ""))
+        cat_stem = (f.get("category", ""), stem)
+        if isin and len(isin) >= 10 and isin in seen_isin:
+            dropped += 1
+            continue
+        if stem and cat_stem in seen_cat_stem:
+            dropped += 1
+            continue
+        if isin and len(isin) >= 10:
+            seen_isin.add(isin)
+        if stem:
+            seen_cat_stem.add(cat_stem)
+        kept.append(f)
+
+    if dropped:
+        print(f"[Clean] Deduplicated {dropped} duplicate/clone scheme records; retained {len(kept)} unique schemes.", flush=True)
+    return kept
+
+
 def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int = 10) -> int:
     t0 = time.monotonic()
     with open(DEFAULT_UNIVERSE_PATH, "r", encoding="utf-8") as fp:
@@ -1136,26 +1295,32 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
         monthly_navs[ym_latest] = round(info["latestNav"], 4)
         monthly_navs = scrub_monthly_navs(monthly_navs, info["category"])
 
-        # Zero-clobber: preserve previously verified TER/AUM/Manager if upstream fails today,
-        # except when upgrading from a pre-v2 Kuvera AUM unit schema (forces clean re-enrichment).
+        # Zero-clobber: preserve previously verified TER/BER/AUM/ExitLoad/Manager if upstream fails today,
+        # except when upgrading from a pre-v3 Kuvera schema (forces clean re-enrichment).
         kuvera_schema_ver = int(rec.get("kuveraSchemaVersion", 0) or 0)
         stale_kuvera_schema = kuvera_schema_ver < KUVERA_SCHEMA_VERSION
         ter = rec.get("ter", 0.20 if info["isIndex"] else 0.75)
+        ber = rec.get("ber", None)
         aum_cr = rec.get("aumCr", 0)
         manager = rec.get("manager", "")
+        exit_load_pct = rec.get("exitLoadPct", None)
+        exit_load_months = rec.get("exitLoadMonths", None)
+        exit_load_note = rec.get("exitLoadNote", "")
         ter_verified = bool(rec.get("terVerified", False))
         ter_as_of = rec.get("terAsOf", "")
         aum_as_of = rec.get("aumAsOf", "")
         last_enriched = rec.get("lastEnriched", "")
 
-        # 1. Official bulk AMFI TER match (ISIN -> exact stem -> AMC-scoped fuzzy token match)
+        # 1. Official bulk AMFI TER + SEBI 2026 BER match (ISIN -> exact stem -> AMC-scoped fuzzy token match)
         matched_ter = match_ter_from_index(bulk_ter_index, info["name"], info.get("isin", ""))
         if matched_ter is not None:
-            ter = matched_ter
+            ter = matched_ter["ter"]
+            if matched_ter.get("ber") is not None:
+                ber = matched_ter["ber"]
             ter_verified = True
             ter_as_of = end_ym
 
-        # 2. Kuvera ISIN enrichment for AUM, Fund Manager, and TER fallback
+        # 2. Kuvera ISIN enrichment for AUM, Exit Load, Fund Manager, and TER fallback
         need_kuvera = (
             stale_kuvera_schema
             or (not ter_verified)
@@ -1179,6 +1344,11 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
                     aum_as_of = end_ym
                     refreshed_aum = True
                     got_any = True
+                if "exitLoadPct" in k_meta:
+                    exit_load_pct = k_meta["exitLoadPct"]
+                    exit_load_months = k_meta.get("exitLoadMonths", 0)
+                    exit_load_note = k_meta.get("exitLoadNote", "")
+                    got_any = True
                 if "manager" in k_meta:
                     manager = k_meta["manager"]
                     got_any = True
@@ -1189,23 +1359,52 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
                 if len(kuvera_errors) < 3:
                     kuvera_errors.append(f"{info['isin']}: {exc}")
             # Never carry forward a known pre-v2 mis-scaled AUM if re-fetch failed
-            if stale_kuvera_schema and not refreshed_aum:
+            if kuvera_schema_ver < 2 and not refreshed_aum:
                 aum_cr = 0
                 aum_as_of = ""
+
+        # Scheme-type exit load defaults when Kuvera did not provide an explicit schedule
+        if exit_load_pct is None:
+            if info.get("isIndex"):
+                exit_load_pct, exit_load_months, exit_load_note = 0.0, 0, "Nil (typical Direct Index)"
+            elif info["category"] == "Liquid & Arbitrage":
+                if info["taxClass"] == "equity":
+                    exit_load_pct, exit_load_months, exit_load_note = 0.25, 1, "0.25% if < 30d (typical Arbitrage)"
+                else:
+                    exit_load_pct, exit_load_months, exit_load_note = 0.0, 0, "Graded 7d <=0.007% (Nil >7d)"
+            elif info["category"] == "Short Duration Debt":
+                exit_load_pct, exit_load_months, exit_load_note = 0.0, 0, "Nil (typical Short Debt)"
+            else:
+                exit_load_pct, exit_load_months, exit_load_note = 1.0, 12, "1% if < 12m (typical active)"
+
+        # Stale-NAV guard (>45 days old): AMFI NAVAll.txt keeps defunct/merged schemes with frozen old dates
+        scheme_status = "active"
+        status_note = ""
+        try:
+            nav_age_days = (today - datetime.strptime(info["latestDate"], "%Y-%m-%d").date()).days
+            if nav_age_days > 45:
+                scheme_status = "merged"
+                status_note = f"Last AMFI NAV dated {info['latestDate']} (>{nav_age_days}d stale); preserved as closed/merged."
+        except ValueError:
+            pass
 
         updated = {
             **info,
             "ter": ter,
+            "ber": ber,
             "terVerified": ter_verified,
             "terAsOf": ter_as_of,
             "aumCr": aum_cr,
             "aumAsOf": aum_as_of,
+            "exitLoadPct": exit_load_pct,
+            "exitLoadMonths": exit_load_months,
+            "exitLoadNote": exit_load_note,
             "manager": manager,
             "kuveraSchemaVersion": kuvera_schema_ver,
             "lastEnriched": last_enriched,
             "lastSeenInAmfi": today_iso,
-            "status": "active",
-            "statusNote": "",
+            "status": scheme_status,
+            "statusNote": status_note,
             "monthlyNavs": monthly_navs,
         }
         return code, updated, did_backfill
@@ -1236,7 +1435,13 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
             print(f"  [Checkpoint] Saving {len(tracker)} schemes to R2 state/amfi-tracker.json...", flush=True)
             r2.put_json("state/amfi-tracker.json", tracker)
 
-    # Survivorship protection: flag schemes absent from AMFI NAVAll.txt for >15 days
+    # Survivorship & staleness protection:
+    # 1. Purge previously tracked ELSS / institutional / unclaimed clones that should not be in open-ended buckets.
+    # 2. Mark schemes absent from AMFI (>15d) OR with frozen/stale last NAV (>45d) as `merged` (never `active`).
+    for code in list(tracker.keys()):
+        if is_disqualified_scheme_name(tracker[code].get("name", "")):
+            del tracker[code]
+
     for code, rec in tracker.items():
         if code not in live_map:
             last_seen = rec.get("lastSeenInAmfi", today_iso)
@@ -1247,9 +1452,21 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
             if gap_days > 15:
                 rec["status"] = "merged"
                 rec["statusNote"] = f"Disappeared from AMFI feed after {last_seen}; preserved to prevent survivorship bias."
+        # Also verify the latest recorded NAV date itself is not stale (>45 days old)
+        latest_dt_str = str(rec.get("latestDate") or "")
+        if latest_dt_str and rec.get("status", "active") == "active":
+            try:
+                nav_age = (today - datetime.strptime(latest_dt_str[:10], "%Y-%m-%d").date()).days
+                if nav_age > 45:
+                    rec["status"] = "merged"
+                    rec["statusNote"] = f"Last AMFI NAV dated {latest_dt_str[:10]} (>{nav_age}d stale); preserved as closed/merged."
+            except ValueError:
+                pass
 
     funds = []
     for code, rec in tracker.items():
+        if is_disqualified_scheme_name(rec.get("name", "")):
+            continue
         mnavs = rec.get("monthlyNavs", {})
         if len(mnavs) < 12:
             continue
@@ -1258,6 +1475,12 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
         if len(valid_i) < 12:
             continue
         first_i, last_i = valid_i[0], valid_i[-1]
+        status_val = rec.get("status", "active")
+        status_note = rec.get("statusNote", "")
+        # Final monthly-grid staleness check: if last valid monthly NAV is >= 2 months behind end_ym, mark closed/merged
+        if status_val == "active" and (len(dates) - 1 - last_i) >= 2:
+            status_val = "merged"
+            status_note = f"Last monthly NAV recorded in {dates[last_i][:7]}; preserved as closed/merged."
         funds.append({
             "code": str(code),
             "isin": rec.get("isin", ""),
@@ -1266,15 +1489,19 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
             "category": rec["category"],
             "plan": "Direct - Growth",
             "isIndex": bool(rec.get("isIndex")),
-            "status": rec.get("status", "active"),
-            "statusNote": rec.get("statusNote", ""),
+            "status": status_val,
+            "statusNote": status_note,
             "launchDate": dates[first_i],
-            "endDate": dates[last_i] if rec.get("status", "active") != "active" else None,
+            "endDate": dates[last_i] if status_val != "active" else None,
             "ter": float(rec.get("ter", 0.75)),
+            "ber": float(rec["ber"]) if rec.get("ber") not in (None, "") else None,
             "terVerified": bool(rec.get("terVerified", False)),
             "terAsOf": rec.get("terAsOf", ""),
             "aumCr": float(rec.get("aumCr", 0)),
             "aumAsOf": rec.get("aumAsOf", ""),
+            "exitLoadPct": float(rec["exitLoadPct"]) if rec.get("exitLoadPct") is not None else None,
+            "exitLoadMonths": int(rec["exitLoadMonths"]) if rec.get("exitLoadMonths") is not None else None,
+            "exitLoadNote": rec.get("exitLoadNote", ""),
             "manager": rec.get("manager", ""),
             "managerTenureYrs": None,
             "style": rec.get("style", rec["category"]),
@@ -1282,6 +1509,8 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
             "stressTestDays50Pct": None,
             "navs": navs,
         })
+
+    funds = deduplicate_funds(funds)
 
     if len(funds) < 10:
         print("Too few valid funds assembled; aborting.", file=sys.stderr)
@@ -1293,29 +1522,32 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
         benchmarks[bid] = build_benchmark_series(bid, cat, funds, dates, template)
 
     ter_v_count = sum(1 for f in funds if f["terVerified"])
+    ber_v_count = sum(1 for f in funds if f.get("ber") is not None)
     aum_v_count = sum(1 for f in funds if f["aumCr"] > 0)
     mgr_v_count = sum(1 for f in funds if f.get("manager"))
     print(
-        f"[Enrich] Summary: TER verified={ter_v_count}/{len(funds)} | "
+        f"[Enrich] Summary: TER verified={ter_v_count}/{len(funds)} (BER={ber_v_count}) | "
         f"AUM populated={aum_v_count}/{len(funds)} | Manager={mgr_v_count}/{len(funds)}"
         + (f" | Sample Kuvera err: {kuvera_errors[0]}" if kuvera_errors else ""),
         flush=True,
     )
 
     meta = {
-        "version": "2.0",
+        "version": "2.4",
         "mode": "live_amfi",
         "modeLabel": "Live AMFI Direct-Growth Dataset",
-        "sourceNote": "Updated daily from official AMFI NAV records and scheme disclosures. Schemes that merge or close after tracking begins are kept going forward; earlier historical closures are not yet backfilled.",
+        "sourceNote": "Updated daily from official AMFI NAV records and SEBI 2026 BER/TER disclosures. Schemes that merge, close, or stop updating NAVs (>45d) are preserved as closed/merged going forward; pre-tracking historical closures are not yet backfilled.",
         "generatedAt": today_iso,
         "frequency": "monthly",
         "startDate": dates[0],
         "endDate": dates[-1],
         "riskFreeRatePct": 6.5,
+        "riskFreeModel": "rbi_91d_tbill_series",
         "schemeCount": len(funds),
         "activeCount": sum(1 for f in funds if f["status"] == "active"),
         "deadCount": sum(1 for f in funds if f["status"] != "active"),
         "terVerifiedCount": ter_v_count,
+        "berVerifiedCount": ber_v_count,
         "aumVerifiedCount": aum_v_count,
     }
 
