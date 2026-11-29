@@ -991,10 +991,13 @@ input[type="range"] {
 .rec-stat-k {
   display: block;
   font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.05em;
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .rec-stat-v {
@@ -2300,6 +2303,13 @@ input[type="range"] {
   font-size: 13.5px;
   font-weight: 600;
   color: var(--text-primary);
+}
+
+.drawer-bridge-box {
+  padding: 13px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border);
 }
 
 #screenerTable td:nth-child(2) {

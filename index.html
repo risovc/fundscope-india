@@ -6,29 +6,91 @@
   <title>FundScope India — Mutual Fund Selection &amp; Empirical Backtesting</title>
   <meta name="description" content="Independent Indian Mutual Fund research document and interactive backtesting tool: horizon-based category matching, resilience scoring, no-lookahead walk-forward testing, and past-pick auditing." />
   <link rel="canonical" href="https://invest.chakrabortty.in/" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="FundScope India" />
   <meta property="og:url" content="https://invest.chakrabortty.in/" />
   <meta property="og:title" content="FundScope India — Mutual Fund Selection &amp; Empirical Backtesting" />
   <meta property="og:description" content="Plain-English Indian Mutual Fund category blueprint, resilience scoring, no-lookahead walk-forward backtesting with Indian STCG/LTCG taxes, and past-pick auditing." />
-  <meta name="twitter:card" content="summary" />
+  <meta property="og:image" content="https://invest.chakrabortty.in/og-card.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="FundScope India — Evidence-based Indian mutual fund research and backtesting" />
+  <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="FundScope India — Mutual Fund Selection &amp; Empirical Backtesting" />
   <meta name="twitter:description" content="Plain-English Indian Mutual Fund category blueprint, resilience scoring, walk-forward backtesting, and past-pick auditing." />
+  <meta name="twitter:image" content="https://invest.chakrabortty.in/og-card.png" />
   <script type="application/ld+json">
-    {
-      "@context": "https://schema.org",
-      "@type": "WebApplication",
-      "name": "FundScope India",
-      "url": "https://invest.chakrabortty.in/",
-      "applicationCategory": "FinanceApplication",
-      "operatingSystem": "Any",
-      "description": "Independent Indian Mutual Fund research and walk-forward backtesting workbench with horizon-based category matching, Indian FIFO tax modeling, and past-pick auditing."
-    }
+    [
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "FundScope India",
+        "alternateName": "FundScope",
+        "url": "https://invest.chakrabortty.in/",
+        "author": {
+          "@type": "Person",
+          "name": "Risov Chakrabortty"
+        }
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "FundScope India",
+        "url": "https://invest.chakrabortty.in/",
+        "applicationCategory": "FinanceApplication",
+        "operatingSystem": "Any",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "INR"
+        },
+        "description": "Independent Indian Mutual Fund research and walk-forward backtesting workbench with horizon-based category matching, Indian FIFO tax modeling, official NSE TRI benchmarks, and past-pick auditing."
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Why use rolling 3-year returns instead of 1-year trailing returns to pick Indian mutual funds?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Trailing 1-year rankings depend heavily on recent market timing and frequently mean-revert. Testing every historical 3-year rolling stretch against an official Total Return Index (TRI) measures how consistently a fund's process holds up across different entry dates."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How does annual Rs 1,25,000 LTCG tax harvesting work for Indian equity mutual funds?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Under post-Budget 2024 Indian tax rules, the first Rs 1,25,000 of Long-Term Capital Gains per financial year on equity mutual fund units held for at least 12 months is tax-free (above that, LTCG is taxed at 12.5%). Redeeming eligible profitable units up to Rs 1.25L each March and immediately reinvesting steps up your cost basis and reduces final exit tax."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What is a closet indexer mutual fund?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "A closet indexer is an actively managed equity fund that closely mirrors its benchmark index (R-squared above 0.94 with low tracking error) while charging an active expense ratio, making it structurally difficult to beat a low-cost Direct Index fund."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Why are Arbitrage funds often better than Liquid funds for investors in the 20% or 30% tax bracket?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Debt and Liquid fund gains are taxed at your marginal income slab rate regardless of holding period, whereas Arbitrage funds maintain at least 65% domestic equity exposure and qualify for equity taxation (20% STCG under 12 months, 12.5% LTCG with Rs 1.25L annual exemption after 12 months)."
+            }
+          }
+        ]
+      }
+    ]
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261129c" />
+  <link rel="stylesheet" href="styles.css?v=20261129d" />
 </head>
 <body>
   <!-- Single-Row Minimal Swiss Top Bar -->
@@ -954,7 +1016,7 @@
           </div>
         </div>
         <div class="disclaimer-box">
-          <strong>Educational Research Disclaimer:</strong> FundScope India is an independent, open educational research tool built to help investors ask better questions using historical evidence. It is <strong>not</strong> SEBI-registered investment advice, and historical patterns never guarantee future outcomes. Always verify latest AMC factsheets, scheme riskometers, exit loads, and your personal tax situation before investing.
+          <strong>Educational Research Disclaimer:</strong> FundScope India is an independent, non-commercial research project by <strong>Risov Chakrabortty</strong> built with zero affiliate links or commissions to help investors ask better questions using official AMFI &amp; NSE TRI historical evidence. It is <strong>not</strong> SEBI-registered investment advice, and historical patterns never guarantee future outcomes. Always verify latest AMC factsheets, scheme riskometers, exit loads, and your personal tax situation before investing.
         </div>
       </div>
     </section>
@@ -1091,13 +1153,13 @@
 
   <footer class="app-footer">
     <div class="footer-inner">
-      <span>FUNDSCOPE INDIA · OPEN EVIDENCE-BASED MUTUAL FUND RESEARCH</span>
-      <span>ALL CALCULATIONS RUN PRIVATELY IN YOUR BROWSER · EDUCATIONAL ONLY, NOT SEBI INVESTMENT ADVICE</span>
+      <span>FUNDSCOPE INDIA · INDEPENDENT NON-COMMERCIAL RESEARCH BY RISOV CHAKRABORTTY · ZERO AFFILIATE LINKS</span>
+      <span>DATA: AMFI &amp; OFFICIAL NSE TRI · ALL CALCULATIONS RUN IN YOUR BROWSER · NOT SEBI INVESTMENT ADVICE</span>
     </div>
   </footer>
 
-  <script src="engine.js?v=20261129c"></script>
-  <script src="charts.js?v=20261129c"></script>
-  <script src="app.js?v=20261129c"></script>
+  <script src="engine.js?v=20261129d"></script>
+  <script src="charts.js?v=20261129d"></script>
+  <script src="app.js?v=20261129d"></script>
 </body>
 </html>

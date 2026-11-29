@@ -255,6 +255,38 @@
     });
   }
 
+  const AMC_FACTSHEET_PORTALS = [
+    ['ppfas', 'https://amc.ppfas.com/downloads/factsheet/'],
+    ['parag parikh', 'https://amc.ppfas.com/downloads/factsheet/'],
+    ['hdfc', 'https://www.hdfcfund.com/statutory-disclosure/factsheets'],
+    ['icici', 'https://www.icicipruamc.com/downloads/factsheets'],
+    ['sbi', 'https://www.sbimf.com/en-us/factsheets'],
+    ['kotak', 'https://www.kotakmf.com/Information/forms-and-downloads'],
+    ['uti', 'https://www.utimf.com/forms-and-downloads/'],
+    ['nippon', 'https://mf.nipponindiaim.com/investor-services/downloads/factsheets'],
+    ['mirae', 'https://www.miraeassetmf.co.in/downloads/factsheet'],
+    ['axis', 'https://www.axismf.com/downloads'],
+    ['tata', 'https://www.tatamutualfund.com/downloads/factsheet'],
+    ['motilal', 'https://www.motilaloswalmf.com/downloads/mutual-fund/Factsheet'],
+    ['canara', 'https://www.canararobeco.com/forms-downloads/factsheet'],
+    ['quant', 'https://quantmutual.com/downloads/factsheet'],
+    ['dsp', 'https://www.dspim.com/downloads'],
+    ['franklin', 'https://www.franklintempletonindia.com/downloads/fund-literature'],
+    ['edelweiss', 'https://www.edelweissmf.com/downloads/factsheets'],
+    ['aditya birla', 'https://mutualfund.adityabirlacapital.com/forms-and-downloads/factsheets'],
+    ['bandhan', 'https://bandhanmutual.com/downloads/factsheets'],
+    ['invesco', 'https://invescomutualfund.com/literature-and-form'],
+    ['whiteoak', 'https://mf.whiteoakamc.com/regulatory-disclosures/factsheets'],
+  ];
+
+  function resolveAmcFactsheetUrl(amc, schemeName) {
+    const hay = `${amc || ''} ${schemeName || ''}`.toLowerCase();
+    for (const [kw, url] of AMC_FACTSHEET_PORTALS) {
+      if (hay.includes(kw)) return url;
+    }
+    return 'https://www.amfiindia.com/investor-corner/online-center/scheme-details';
+  }
+
   function openFundDrawer(code) {
     const ds = STATE.dataset;
     if (!ds) return;
@@ -290,6 +322,15 @@
       }
     }
 
+    const terLabel = fund.terVerified === false
+      ? 'Unverified'
+      : `${fund.ter.toFixed(2)}%${fund.terAsOf ? ` (${fund.terAsOf})` : ''}`;
+    const aumLabel = fund.aumCr > 0
+      ? `₹${fund.aumCr.toLocaleString('en-IN')} Cr${fund.aumAsOf ? ` (${fund.aumAsOf})` : ''}`
+      : 'Not available';
+    const amcFactsheetUrl = resolveAmcFactsheetUrl(fund.amc, fund.name);
+    const idCopyText = fund.isin ? `${fund.code} / ${fund.isin}` : String(fund.code);
+
     $('drawerBody').innerHTML = `
       <div class="drawer-actions-bar">
         <button id="drBtnAudit" class="btn btn-primary btn-sm" type="button">Open Full Audit in Backtracker →</button>
@@ -301,8 +342,8 @@
       <div>
         <div class="eyebrow-inline" style="margin-bottom:8px;">FUND FUNDAMENTALS &amp; STRUCTURE</div>
         <div class="drawer-kv-grid">
-          <div class="drawer-kv"><span class="drawer-kv-k">Direct TER</span><span class="drawer-kv-v">${fund.terVerified === false ? 'Unverified' : `${fund.ter.toFixed(2)}%`}</span></div>
-          <div class="drawer-kv"><span class="drawer-kv-k">Fund Size (AUM)</span><span class="drawer-kv-v">${fund.aumCr > 0 ? `₹${fund.aumCr.toLocaleString('en-IN')} Cr` : 'Not available'}</span></div>
+          <div class="drawer-kv"><span class="drawer-kv-k">Direct TER</span><span class="drawer-kv-v">${esc(terLabel)}</span></div>
+          <div class="drawer-kv"><span class="drawer-kv-k">Fund Size (AUM)</span><span class="drawer-kv-v">${esc(aumLabel)}</span></div>
           <div class="drawer-kv"><span class="drawer-kv-k">Style / Mandate</span><span class="drawer-kv-v" style="font-size:12px;">${esc(fund.style || fund.category)}</span></div>
           <div class="drawer-kv"><span class="drawer-kv-k">Tax Treatment</span><span class="drawer-kv-v" style="font-size:11.5px;">${esc(taxDesc)}</span></div>
           <div class="drawer-kv"><span class="drawer-kv-k">Typical Exit Load</span><span class="drawer-kv-v" style="font-size:12px;">${esc(exitDesc)}</span></div>
@@ -331,10 +372,15 @@
         <div id="drawerGrowthChart" class="chart-wrap"></div>
       </div>
 
-      <p class="micro-note" style="margin-top:0;">
-        For stock-level portfolio holdings, sector weights, and monthly AMC factsheets, verify on
-        <a href="https://www.amfiindia.com/nav-history-download" target="_blank" rel="noopener noreferrer">AMFI India ↗</a>.
-      </p>
+      <div class="drawer-bridge-box">
+        <div class="eyebrow-inline" style="margin-bottom:6px;">OFFICIAL DISCLOSURES &amp; HOLDINGS BRIDGE</div>
+        <p class="micro-note" style="margin:0 0 10px;">Verify monthly stock holdings, sector weights, riskometer, and Scheme Information Document (SID) directly from official filings:</p>
+        <div class="drawer-actions-bar">
+          <a class="btn btn-secondary btn-sm" href="${esc(amcFactsheetUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">AMC Factsheet &amp; Holdings ↗</a>
+          <a class="btn btn-secondary btn-sm" href="https://www.amfiindia.com/investor-corner/online-center/scheme-details" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">AMFI / SID Portal ↗</a>
+          <button id="drBtnCopyId" class="btn btn-secondary btn-sm" type="button">Copy ${fund.isin ? 'Code &amp; ISIN' : 'AMFI Code'}</button>
+        </div>
+      </div>
     `;
 
     if (fCurve.length >= 2) {
@@ -374,6 +420,20 @@
       switchTab('tab-backtest');
       switchTab3Sub('sub-stress');
     });
+    if ($('drBtnCopyId')) {
+      $('drBtnCopyId').addEventListener('click', async () => {
+        const btn = $('drBtnCopyId');
+        try {
+          await navigator.clipboard.writeText(idCopyText);
+          btn.textContent = 'Copied!';
+        } catch (_) {
+          btn.textContent = idCopyText;
+        }
+        setTimeout(() => {
+          btn.textContent = fund.isin ? 'Copy Code & ISIN' : 'Copy AMFI Code';
+        }, 2000);
+      });
+    }
 
     $('fundDrawerBackdrop').classList.remove('hidden');
   }
@@ -744,7 +804,7 @@
                     <span class="rec-stat-v val-pos">${fmtPct(f.roll3YMedian)}</span>
                   </div>
                   <div>
-                    <span class="rec-stat-k">Beat index, of 10</span>
+                    <span class="rec-stat-k">Beat Index (/10)</span>
                     ${beatCell}
                   </div>
                   <div>
@@ -2107,7 +2167,15 @@
 
     const banner = $('provenanceBanner');
     if (isLive) banner.classList.add('is-live');
-    $('provenanceText').innerHTML = `<strong>${esc(meta.modeLabel)}:</strong> ${esc(meta.schemeCount)} schemes (${esc(meta.activeCount)} active, ${esc(meta.deadCount)} merged/wound-up) spanning ${esc(meta.startDate.slice(0, 7))} → ${esc(meta.endDate.slice(0, 7))}. ${esc(meta.sourceNote)}`;
+    const metaCounts = [];
+    if (Number.isFinite(meta.terVerifiedCount) && meta.terVerifiedCount > 0) {
+      metaCounts.push(`Verified TER: ${meta.terVerifiedCount}/${meta.schemeCount}`);
+    }
+    if (Number.isFinite(meta.aumVerifiedCount) && meta.aumVerifiedCount > 0) {
+      metaCounts.push(`AUM: ${meta.aumVerifiedCount}/${meta.schemeCount}`);
+    }
+    const metaExtra = metaCounts.length ? ` · ${metaCounts.join(' · ')} (as of ${esc(meta.generatedAt || meta.endDate)})` : '';
+    $('provenanceText').innerHTML = `<strong>${esc(meta.modeLabel)}:</strong> ${esc(meta.schemeCount)} schemes (${esc(meta.activeCount)} active, ${esc(meta.deadCount)} merged/wound-up) spanning ${esc(meta.startDate.slice(0, 7))} → ${esc(meta.endDate.slice(0, 7))}${metaExtra}. ${esc(meta.sourceNote)}`;
 
     // Populate Category Selects
     const catOpts = STATE.dataset.categories

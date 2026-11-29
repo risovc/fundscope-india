@@ -584,6 +584,68 @@ async function run() {
       await cdp.screenshot('v7_1280_screener_clean.png');
     });
 
+    await check('SEO Quick Win Pack, single-line Beat Index (/10), zero scatter label overlaps & AMC Factsheet drawer bridge', async () => {
+      await cdp.setViewport(1280, 900);
+      const info = await cdp.evalJs(`
+        // 1. Verify favicon, og:image, WebSite + WebApplication + FAQPage JSON-LD
+        const fav = document.querySelector('link[rel="icon"]')?.getAttribute('href');
+        const ogImg = document.querySelector('meta[property="og:image"]')?.getAttribute('content');
+        const ld = JSON.parse(document.querySelector('script[type="application/ld+json"]').textContent);
+        const ldTypes = Array.isArray(ld) ? ld.map((x) => x['@type']) : [ld['@type']];
+
+        // 2. Verify Tab 1 'Beat Index (/10)' stays strictly single-line (no wrap above dots)
+        window.FundScopeApp.switchTab('tab-guide');
+        const beatHeaders = Array.from(document.querySelectorAll('#gdCategoriesStack .rec-stat-k'))
+          .filter((el) => /Beat Index/i.test(el.textContent));
+        const maxBeatH = Math.max(0, ...beatHeaders.map((el) => el.getBoundingClientRect().height));
+        if (beatHeaders[0]) beatHeaders[0].closest('.rec-fund-card').scrollIntoView({ block: 'center' });
+
+        // 3. Stress-test dense 50-fund Process Map cluster for zero overlapping SVG label bounding boxes
+        window.FundScopeApp.switchTab('tab-screener');
+        const synthetic = Array.from({ length: 50 }, (_, i) => ({
+          fund: { code: 'S' + i, name: 'Cluster ' + i + ' Flexi Cap Direct', status: 'active', isIndex: i === 0, ter: 0.65, terVerified: true },
+          metrics: { downsideCapture: 91 + (i % 6) * 0.7, roll3Y: { median: 0.14 + (i % 7) * 0.004, beatRatePct: 70 }, isClosetIndexer: false },
+        }));
+        window.MFCharts.renderScatterChart(document.getElementById('screenerScatterChart'), synthetic);
+        const labelBoxes = Array.from(document.querySelectorAll('#screenerScatterChart svg text.scatter-label'))
+          .map((el) => el.getBoundingClientRect());
+        let overlapCount = 0;
+        for (let i = 0; i < labelBoxes.length; i++) {
+          for (let j = i + 1; j < labelBoxes.length; j++) {
+            const a = labelBoxes[i], b = labelBoxes[j];
+            if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) overlapCount++;
+          }
+        }
+        window.FundScopeApp.renderScreener();
+
+        // 4. Verify Fund Overview Drawer Official AMC Factsheet + SID + Copy Code bridge
+        window.FundScopeApp.openFundDrawer('FC_ACT_01');
+        const bridgeLinks = document.querySelectorAll('#drawerBody .drawer-bridge-box a').length;
+        const copyBtn = !!document.getElementById('drBtnCopyId');
+        return { fav, ogImg, ldTypes, beatCount: beatHeaders.length, maxBeatH, denseLabels: labelBoxes.length, overlapCount, bridgeLinks, copyBtn };
+      `);
+      if (
+        info.fav !== '/favicon.svg' ||
+        !info.ogImg || !info.ogImg.endsWith('/og-card.png') ||
+        !info.ldTypes.includes('WebSite') || !info.ldTypes.includes('FAQPage') ||
+        info.beatCount < 1 || info.maxBeatH > 20 ||
+        info.overlapCount > 0 ||
+        info.bridgeLinks < 2 || !info.copyBtn
+      ) {
+        throw new Error(`SEO / Polish / Drawer Bridge check failed: ${JSON.stringify(info)}`);
+      }
+      await sleep(120);
+      await cdp.screenshot('v8_drawer_factsheet_bridge.png');
+      await cdp.evalJs(`
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        window.FundScopeApp.switchTab('tab-guide');
+        const card = document.querySelector('#gdCategoriesStack .rec-fund-card');
+        if (card) card.scrollIntoView({ block: 'center' });
+      `);
+      await sleep(120);
+      await cdp.screenshot('v8_tab1_beat_label_clean.png');
+    });
+
     await check('Zero console errors or uncaught JS exceptions', async () => {
       if (cdp.errors.length) throw new Error(cdp.errors.join(' | '));
     });

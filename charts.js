@@ -347,39 +347,58 @@
     svg += `<text x="${(pad.left + plotW / 2).toFixed(1)}" y="${H - 4}" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">Downside Capture Ratio % (Lower = Better Crash Protection · Hover any dot for details)</text>`;
     svg += `<text x="14" y="${(pad.top + plotH / 2).toFixed(1)}" text-anchor="middle" transform="rotate(-90 14 ${(pad.top + plotH / 2).toFixed(1)})" fill="var(--text-muted)" font-size="11">Median Rolling 3Y CAGR</text>`;
 
-    // Smart label collision avoidance: prioritize Index + top-ranked funds, skip colliding labels (all dots remain hoverable!)
-    const dense = pts.length > 14;
-    const placedBoxes = [];
-    const collides = (bx, by, bw, bh) =>
-      placedBoxes.some((b) => bx < b.x + b.w + 4 && bx + bw + 4 > b.x && by < b.y + b.h + 2 && by + bh + 2 > b.y);
+    // Smart label collision avoidance: when dense (>12 funds), label only Direct Index + top 3 + extreme defensive/return outliers,
+    // and check collisions against both previously placed labels AND plotted dot centers (100% of dots remain hoverable!)
+    const dense = pts.length > 12;
+    const coords = pts.map((p) => ({
+      cx: xOf(p.metrics.downsideCapture),
+      cy: yOf(p.metrics.roll3Y.median * 100),
+    }));
 
+    let bestDefIdx = -1;
+    let bestRetIdx = -1;
+    pts.forEach((p, i) => {
+      if (p.fund.status !== 'active') return;
+      if (bestDefIdx === -1 || p.metrics.downsideCapture < pts[bestDefIdx].metrics.downsideCapture) bestDefIdx = i;
+      if (bestRetIdx === -1 || p.metrics.roll3Y.median > pts[bestRetIdx].metrics.roll3Y.median) bestRetIdx = i;
+    });
+
+    const placedBoxes = [];
+    const collidesLabel = (bx, by, bw, bh) =>
+      placedBoxes.some((b) => bx < b.x + b.w + 12 && bx + bw + 12 > b.x && by < b.y + b.h + 6 && by + bh + 6 > b.y);
+    const collidesDot = (bx, by, bw, bh, selfIdx) =>
+      coords.some((c, j) => j !== selfIdx && c.cx >= bx - 7 && c.cx <= bx + bw + 7 && c.cy >= by - 7 && c.cy <= by + bh + 7);
+
+    // Draw all dots first, then crisp non-colliding labels on top
+    let dotsSvg = '';
+    let labelsSvg = '';
     pts.forEach((p, idx) => {
-      const cx = xOf(p.metrics.downsideCapture);
-      const cy = yOf(p.metrics.roll3Y.median * 100);
+      const { cx, cy } = coords[idx];
       let fill = 'var(--accent)';
       if (p.fund.status !== 'active') fill = 'var(--red)';
       else if (p.fund.isIndex) fill = 'var(--green)';
       else if (p.metrics.isClosetIndexer) fill = 'var(--amber)';
 
+      dotsSvg += `<circle class="scatter-dot" data-pt="${idx}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${p.fund.isIndex ? 6.5 : 5.2}" fill="${fill}" stroke="var(--bg-surface)" stroke-width="1.4" style="cursor:pointer" />`;
+
       const shortName = p.fund.name.split(' ').slice(0, 3).join(' ');
-      const flipLeft = cx > W - 165;
-      const lblX = flipLeft ? cx - 9 : cx + 9;
+      const flipLeft = cx > W - 175;
+      const lblX = flipLeft ? cx - 10 : cx + 10;
       const anchor = flipLeft ? 'end' : 'start';
-      const estW = Math.min(130, shortName.length * 5.8);
+      const estW = Math.min(148, shortName.length * 6.5);
       const boxX = flipLeft ? lblX - estW : lblX;
-      const boxY = cy - 7;
-      let showLabel = !dense || p.fund.isIndex || idx < 6;
-      if (showLabel && collides(boxX, boxY, estW, 13)) {
+      const boxY = cy - 8;
+      let showLabel = !dense || p.fund.isIndex || idx < 3 || idx === bestDefIdx || idx === bestRetIdx;
+      if (showLabel && (boxX < pad.left + 2 || boxX + estW > W - pad.right - 2)) showLabel = false;
+      if (showLabel && (collidesLabel(boxX, boxY, estW, 14) || collidesDot(boxX, boxY, estW, 14, idx))) {
         showLabel = false;
       }
-      if (showLabel) placedBoxes.push({ x: boxX, y: boxY, w: estW, h: 13 });
-      svg += `
-        <g>
-          <circle class="scatter-dot" data-pt="${idx}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${p.fund.isIndex ? 6.5 : 5.2}" fill="${fill}" stroke="var(--bg-surface)" stroke-width="1.4" style="cursor:pointer" />
-          ${showLabel ? `<text x="${lblX.toFixed(1)}" y="${(cy + 3.5).toFixed(1)}" text-anchor="${anchor}" fill="var(--text-secondary)" font-size="10" style="pointer-events:none">${esc(shortName)}</text>` : ''}
-        </g>
-      `;
+      if (showLabel) {
+        placedBoxes.push({ x: boxX, y: boxY, w: estW, h: 14 });
+        labelsSvg += `<text class="scatter-label" x="${lblX.toFixed(1)}" y="${(cy + 3.5).toFixed(1)}" text-anchor="${anchor}" fill="var(--text-secondary)" font-size="10" style="pointer-events:none">${esc(shortName)}</text>`;
+      }
     });
+    svg += dotsSvg + labelsSvg;
 
     container.innerHTML = `
       <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Downside capture vs rolling 3Y return scatter plot">

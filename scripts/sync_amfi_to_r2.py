@@ -606,8 +606,12 @@ def build_monthly_grid(start_ym: str, end_ym: str) -> list[str]:
     return out
 
 
-def fetch_mfapi_monthly_history(code: str) -> dict[str, float]:
+def fetch_mfapi_scheme(code: str) -> tuple[dict[str, float], str]:
     raw = json.loads(http_get_text(f"{MFAPI_BASE_URL}/{code}"))
+    meta = raw.get("meta", {}) or {}
+    isin = str(meta.get("isin_growth") or meta.get("isin") or "").strip()
+    if len(isin) < 10 or isin == "-":
+        isin = ""
     monthly: dict[str, tuple[str, float]] = {}
     for row in raw.get("data", []):
         try:
@@ -620,7 +624,12 @@ def fetch_mfapi_monthly_history(code: str) -> dict[str, float]:
         ym = dt[:7]
         if ym not in monthly or dt > monthly[ym][0]:
             monthly[ym] = (dt, nav)
-    return {ym: v[1] for ym, v in monthly.items()}
+    return {ym: v[1] for ym, v in monthly.items()}, isin
+
+
+def fetch_mfapi_monthly_history(code: str) -> dict[str, float]:
+    monthly, _ = fetch_mfapi_scheme(code)
+    return monthly
 
 
 BENCHMARKS_DIR = os.path.join(DATA_DIR, "benchmarks")
@@ -703,53 +712,203 @@ def normalize_scheme_key(name: str) -> str:
     return s
 
 
-def parse_bulk_amfi_ter_csv(csv_text: str) -> dict[str, float]:
+def _safe_float(raw: str) -> float | None:
+    s = str(raw or "").replace("%", "").replace(",", "").strip()
+    if not s or s in ("-", "NA", "N/A", "null", "None"):
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def parse_bulk_amfi_ter_csv(csv_text: str) -> dict:
     """
-    Parse bulk AMFI daily TER CSV (e.g. captn3m0/india-mutual-fund-ter-tracker data.csv)
-    into { normalized_scheme_key: direct_total_ter_pct }.
+    Parse bulk AMFI daily TER CSV (legacy v1 wide, SEBI 2026 v2 breakup wide, OR tall Plan=Direct)
+    into { 'by_isin': {isin: ter}, 'by_name': {norm_key: ter}, 'token_index': [(first_tok, frozenset_toks, ter)] }.
     """
-    out: dict[str, float] = {}
+    by_isin: dict[str, float] = {}
+    by_name: dict[str, float] = {}
     reader = csv.reader(io.StringIO(csv_text))
     header = None
     idx_name = -1
-    idx_dir_ter = -1
+    idx_code = -1
+    idx_plan = -1
+    idx_dir_total = -1
+    idx_dir_parts: list[int] = []
+    idx_generic_total = -1
+    idx_generic_parts: list[int] = []
+
     for row in reader:
         if not row or all(not c.strip() for c in row):
             continue
         cells = [c.strip() for c in row]
         if header is None:
-            lower = [c.lower() for c in cells]
+            lower = [c.lower().replace("_", " ") for c in cells]
             for i, col in enumerate(lower):
                 if "scheme name" in col or col == "scheme":
                     idx_name = i
-                elif "direct" in col and ("total ter" in col or "ter" in col) and "base" not in col and "gst" not in col and "b-30" not in col and "b30" not in col:
-                    idx_dir_ter = i
-            if idx_name >= 0 and idx_dir_ter >= 0:
+                elif "isin" in col or "nsdl" in col:
+                    idx_code = i
+                elif col == "plan" or ("plan" in col and "direct" not in col and "regular" not in col):
+                    idx_plan = i
+                elif "direct" in col:
+                    if ("total" in col and ("ter" in col or "expense" in col)) or col.strip() in ("direct ter", "direct plan ter"):
+                        idx_dir_total = i
+                    elif any(k in col for k in ("base", "ber", "brokerage", "transaction", "statutory", "gst", "additional")):
+                        idx_dir_parts.append(i)
+                elif "regular" not in col:
+                    if "total ter" in col or col.strip() in ("ter", "total expense ratio"):
+                        idx_generic_total = i
+                    elif any(k in col for k in ("base ter", "base expense", "ber", "brokerage", "transaction", "statutory", "gst")):
+                        idx_generic_parts.append(i)
+            if idx_name >= 0 and (idx_dir_total >= 0 or idx_dir_parts or idx_generic_total >= 0 or idx_generic_parts):
                 header = cells
+                print(f"[TER] Detected CSV header ({len(cells)} cols): {cells[:10]}", flush=True)
             continue
-        if idx_name >= len(cells) or idx_dir_ter >= len(cells):
+
+        if idx_name >= len(cells):
             continue
+
+        # Tall layout guard: if there's an explicit Plan column, only read Direct rows
+        if idx_plan >= 0 and idx_plan < len(cells):
+            if "direct" not in cells[idx_plan].lower():
+                continue
+
+        ter_val: float | None = None
+        if idx_dir_total >= 0 and idx_dir_total < len(cells):
+            ter_val = _safe_float(cells[idx_dir_total])
+        if ter_val is None and idx_dir_parts:
+            part_vals = [_safe_float(cells[i]) for i in idx_dir_parts if i < len(cells)]
+            valid_parts = [v for v in part_vals if v is not None and v >= 0]
+            if valid_parts:
+                ter_val = sum(valid_parts)
+        if ter_val is None and idx_generic_total >= 0 and idx_generic_total < len(cells):
+            # In tall layout or Direct-only file
+            if idx_plan >= 0 or "direct" in cells[idx_name].lower():
+                ter_val = _safe_float(cells[idx_generic_total])
+        if ter_val is None and idx_generic_parts and (idx_plan >= 0 or "direct" in cells[idx_name].lower()):
+            part_vals = [_safe_float(cells[i]) for i in idx_generic_parts if i < len(cells)]
+            valid_parts = [v for v in part_vals if v is not None and v >= 0]
+            if valid_parts:
+                ter_val = sum(valid_parts)
+
+        if ter_val is None or not (0.01 <= ter_val <= 3.5):
+            continue
+        ter_val = round(ter_val, 2)
+
         key = normalize_scheme_key(cells[idx_name])
-        if not key:
-            continue
-        try:
-            ter = round(float(cells[idx_dir_ter].replace("%", "").strip()), 2)
-        except ValueError:
-            continue
-        if 0.01 <= ter <= 3.5:
-            out[key] = ter
-    return out
+        if key:
+            by_name[key] = ter_val
+        if idx_code >= 0 and idx_code < len(cells):
+            cval = cells[idx_code].strip().upper()
+            if cval.startswith("INF") and len(cval) >= 10:
+                by_isin[cval] = ter_val
+
+    token_index = []
+    for k, v in by_name.items():
+        toks = [t for t in k.split() if len(t) > 1 and t != "fund"]
+        if toks:
+            token_index.append((toks[0], frozenset(toks), v))
+
+    return {"by_isin": by_isin, "by_name": by_name, "token_index": token_index}
 
 
-def fetch_bulk_amfi_ter_map() -> dict[str, float]:
+def match_ter_from_index(ter_index: dict, scheme_name: str, isin: str = "") -> float | None:
+    """Match a scheme's Direct TER via ISIN -> exact normalized stem -> AMC-scoped token overlap (>=85%)."""
+    if not ter_index:
+        return None
+    if isin and isin.upper() in ter_index.get("by_isin", {}):
+        return ter_index["by_isin"][isin.upper()]
+    norm = normalize_scheme_key(scheme_name)
+    by_name = ter_index.get("by_name", {})
+    if norm in by_name:
+        return by_name[norm]
+
+    toks = [t for t in norm.split() if len(t) > 1 and t != "fund"]
+    if len(toks) < 2:
+        return None
+    first_tok = toks[0]
+    tset = frozenset(toks)
+    best_score = 0.0
+    best_ter: float | None = None
+    for cand_first, cand_set, cand_ter in ter_index.get("token_index", []):
+        if cand_first != first_tok:
+            continue
+        inter = len(tset & cand_set)
+        if inter == 0:
+            continue
+        union = len(tset | cand_set)
+        jaccard = inter / union
+        contain = inter / min(len(tset), len(cand_set))
+        score = max(jaccard, contain * 0.92 if abs(len(tset) - len(cand_set)) <= 1 else 0.0)
+        if score > best_score:
+            best_score = score
+            best_ter = cand_ter
+    return best_ter if best_score >= 0.85 else None
+
+
+def fetch_amfi_ter_api_fallback() -> dict:
+    """Direct fallback to official AMFI TER JSON API if bulk CSV is unavailable or empty."""
+    by_name: dict[str, float] = {}
+    try:
+        amcs = json.loads(http_get_text("https://www.amfiindia.com/api/populate-mf", retries=2, timeout=20))
+        if not isinstance(amcs, list):
+            return {"by_isin": {}, "by_name": {}, "token_index": []}
+        today = date.today()
+        prev_mo = 12 if today.month == 1 else today.month - 1
+        prev_yr = today.year - 1 if today.month == 1 else today.year
+        months_to_try = (f"{today.month:02d}-{today.year}", f"{prev_mo:02d}-{prev_yr}")
+        for amc in amcs[:45]:
+            mf_id = amc.get("MF_ID") or amc.get("id") or amc.get("Value")
+            if not mf_id:
+                continue
+            for mstr in months_to_try:
+                try:
+                    url = f"https://www.amfiindia.com/api/populate-te-rdata-revised?MF_ID={mf_id}&Month={mstr}&strCat=-1&strType=1&page="
+                    rows = json.loads(http_get_text(url, retries=1, timeout=12))
+                    if isinstance(rows, dict):
+                        rows = rows.get("data") or rows.get("Data") or []
+                    if not isinstance(rows, list) or not rows:
+                        continue
+                    for r in rows:
+                        if not isinstance(r, dict):
+                            continue
+                        nm = str(r.get("SchemeName") or r.get("Scheme_Name") or r.get("scheme_name") or "")
+                        dt_val = (
+                            _safe_float(r.get("Direct_Total_TER"))
+                            or _safe_float(r.get("DirectPlanTotalTER"))
+                            or _safe_float(r.get("Direct_TER"))
+                        )
+                        if nm and dt_val and 0.01 <= dt_val <= 3.5:
+                            by_name[normalize_scheme_key(nm)] = round(dt_val, 2)
+                    break
+                except Exception:
+                    continue
+        print(f"[TER] Direct AMFI API fallback yielded {len(by_name):,} Direct TER entries.", flush=True)
+    except Exception as exc:
+        print(f"[TER] Direct AMFI API fallback failed: {exc}", flush=True)
+
+    token_index = []
+    for k, v in by_name.items():
+        toks = [t for t in k.split() if len(t) > 1 and t != "fund"]
+        if toks:
+            token_index.append((toks[0], frozenset(toks), v))
+    return {"by_isin": {}, "by_name": by_name, "token_index": token_index}
+
+
+def fetch_bulk_amfi_ter_map() -> dict:
     try:
         txt = http_get_text(AMFI_TER_CSV_URL, retries=2, timeout=25)
-        mapping = parse_bulk_amfi_ter_csv(txt)
-        print(f"[TER] Loaded {len(mapping):,} official AMFI Direct TER entries from daily tracker CSV.", flush=True)
-        return mapping
+        parsed = parse_bulk_amfi_ter_csv(txt)
+        count = len(parsed.get("by_name", {}))
+        print(f"[TER] Loaded {count:,} official AMFI Direct TER entries from daily tracker CSV.", flush=True)
+        if count >= 50:
+            return parsed
+        print("[TER] Bulk CSV yielded <50 entries; attempting direct AMFI TER API fallback...", flush=True)
     except Exception as exc:
-        print(f"[TER] Bulk AMFI TER CSV unavailable ({exc}); will rely on Kuvera ISIN lookup.", flush=True)
-        return {}
+        print(f"[TER] Bulk AMFI TER CSV unavailable ({exc}); attempting direct AMFI TER API fallback...", flush=True)
+    return fetch_amfi_ter_api_fallback()
 
 
 def scrub_monthly_navs(monthly_navs: dict[str, float], category: str) -> dict[str, float]:
@@ -926,21 +1085,30 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
     today_iso = str(today)
     end_ym = f"{today.year:04d}-{today.month:02d}"
     dates = build_monthly_grid("2013-01", end_ym)
-    bulk_ter_map = fetch_bulk_amfi_ter_map() if enrich_kuvera else {}
+    bulk_ter_index = fetch_bulk_amfi_ter_map() if enrich_kuvera else {}
+    kuvera_errors: list[str] = []
 
     def process_one(code: str) -> tuple[str, dict, bool]:
-        info = live_map[code]
+        info = dict(live_map[code])
         rec = tracker.get(code, {})
         monthly_navs: dict[str, float] = dict(rec.get("monthlyNavs", {}))
         did_backfill = False
 
-        if len(monthly_navs) < 12:
-            if code in prefetched_histories:
+        # Preserve prior known ISIN if NAVAll.txt didn't include one
+        if not info.get("isin") and rec.get("isin"):
+            info["isin"] = rec["isin"]
+
+        if len(monthly_navs) < 12 or not info.get("isin"):
+            if code in prefetched_histories and len(monthly_navs) < 12:
                 monthly_navs = dict(prefetched_histories[code])
             else:
                 try:
-                    monthly_navs = fetch_mfapi_monthly_history(code)
-                    did_backfill = True
+                    fetched_navs, mfapi_isin = fetch_mfapi_scheme(code)
+                    if len(monthly_navs) < 12 and fetched_navs:
+                        monthly_navs = fetched_navs
+                        did_backfill = True
+                    if not info.get("isin") and mfapi_isin:
+                        info["isin"] = mfapi_isin
                 except Exception as exc:
                     print(f"    [WARN] Backfill failed for #{code}: {exc}", file=sys.stderr, flush=True)
 
@@ -948,21 +1116,25 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
         monthly_navs[ym_latest] = round(info["latestNav"], 4)
         monthly_navs = scrub_monthly_navs(monthly_navs, info["category"])
 
+        # Zero-clobber: always preserve previously verified TER/AUM/Manager if upstream fails today
         ter = rec.get("ter", 0.20 if info["isIndex"] else 0.75)
         aum_cr = rec.get("aumCr", 0)
         manager = rec.get("manager", "")
         ter_verified = bool(rec.get("terVerified", False))
+        ter_as_of = rec.get("terAsOf", "")
+        aum_as_of = rec.get("aumAsOf", "")
         last_enriched = rec.get("lastEnriched", "")
 
-        # 1. Official bulk AMFI TER match (fast, zero rate-limit)
-        norm_key = normalize_scheme_key(info["name"])
-        if norm_key in bulk_ter_map:
-            ter = bulk_ter_map[norm_key]
+        # 1. Official bulk AMFI TER match (ISIN -> exact stem -> AMC-scoped fuzzy token match)
+        matched_ter = match_ter_from_index(bulk_ter_index, info["name"], info.get("isin", ""))
+        if matched_ter is not None:
+            ter = matched_ter
             ter_verified = True
+            ter_as_of = end_ym
 
         # 2. Kuvera ISIN enrichment for AUM, Fund Manager, and TER fallback
         need_kuvera = (not ter_verified) or (aum_cr <= 0) or (not last_enriched) or (last_enriched[:7] != end_ym)
-        if enrich_kuvera and info["isin"] and need_kuvera:
+        if enrich_kuvera and info.get("isin") and need_kuvera:
             try:
                 k_raw = json.loads(http_get_text(f"{KUVERA_MIRROR_URL}/{info['isin']}", retries=2, timeout=12))
                 k_meta = parse_kuvera_meta(k_raw)
@@ -970,23 +1142,28 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
                 if "ter" in k_meta and not ter_verified:
                     ter = k_meta["ter"]
                     ter_verified = True
+                    ter_as_of = end_ym
                     got_any = True
                 if "aumCr" in k_meta and k_meta["aumCr"] > 0:
                     aum_cr = k_meta["aumCr"]
+                    aum_as_of = end_ym
                     got_any = True
                 if "manager" in k_meta:
                     manager = k_meta["manager"]
                     got_any = True
                 if got_any:
                     last_enriched = today_iso
-            except Exception:
-                pass
+            except Exception as exc:
+                if len(kuvera_errors) < 3:
+                    kuvera_errors.append(f"{info['isin']}: {exc}")
 
         updated = {
             **info,
             "ter": ter,
             "terVerified": ter_verified,
+            "terAsOf": ter_as_of,
             "aumCr": aum_cr,
+            "aumAsOf": aum_as_of,
             "manager": manager,
             "lastEnriched": last_enriched,
             "lastSeenInAmfi": today_iso,
@@ -1058,7 +1235,9 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
             "endDate": dates[last_i] if rec.get("status", "active") != "active" else None,
             "ter": float(rec.get("ter", 0.75)),
             "terVerified": bool(rec.get("terVerified", False)),
+            "terAsOf": rec.get("terAsOf", ""),
             "aumCr": float(rec.get("aumCr", 0)),
+            "aumAsOf": rec.get("aumAsOf", ""),
             "manager": rec.get("manager", ""),
             "managerTenureYrs": None,
             "style": rec.get("style", rec["category"]),
@@ -1076,6 +1255,16 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
         bid = cat["benchmarkId"]
         benchmarks[bid] = build_benchmark_series(bid, cat, funds, dates, template)
 
+    ter_v_count = sum(1 for f in funds if f["terVerified"])
+    aum_v_count = sum(1 for f in funds if f["aumCr"] > 0)
+    mgr_v_count = sum(1 for f in funds if f.get("manager"))
+    print(
+        f"[Enrich] Summary: TER verified={ter_v_count}/{len(funds)} | "
+        f"AUM populated={aum_v_count}/{len(funds)} | Manager={mgr_v_count}/{len(funds)}"
+        + (f" | Sample Kuvera err: {kuvera_errors[0]}" if kuvera_errors else ""),
+        flush=True,
+    )
+
     meta = {
         "version": "2.0",
         "mode": "live_amfi",
@@ -1089,6 +1278,8 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
         "schemeCount": len(funds),
         "activeCount": sum(1 for f in funds if f["status"] == "active"),
         "deadCount": sum(1 for f in funds if f["status"] != "active"),
+        "terVerifiedCount": ter_v_count,
+        "aumVerifiedCount": aum_v_count,
     }
 
     universe_payload = {
