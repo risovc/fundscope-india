@@ -94,15 +94,28 @@
           </div>
 
           <div class="field">
-            <label for="gdAmount" id="gdAmountLabel">02 · INVESTMENT SCHEDULE &amp; AMOUNT (₹)</label>
-            <div class="inline-pair">
+            <div class="field-head-split">
+              <label for="gdAmount" id="gdAmountLabel">02 · INVESTMENT SCHEDULE &amp; AMOUNT (₹)</label>
+              <div class="mini-seg" id="gdGoalModePills" role="group" aria-label="Calculator direction">
+                <button type="button" class="mini-seg-btn active" data-goal-mode="invest">Budget</button>
+                <button type="button" class="mini-seg-btn" data-goal-mode="target">Target Goal</button>
+              </div>
+            </div>
+            <div class="inline-pair cols-3-compact">
               <select id="gdMode" aria-label="Investment mode">
                 <option value="sip" selected>Monthly SIP</option>
                 <option value="lumpsum">One-Time Lump Sum</option>
               </select>
               <input id="gdAmount" type="number" min="1000" step="1000" value="15000" aria-label="Investment amount in rupees" />
+              <input id="gdTargetCorpus" class="hidden" type="number" min="50000" step="100000" value="2500000" aria-label="Desired target corpus in rupees" />
+              <select id="gdStepUp" aria-label="Annual SIP step-up percentage" title="Increase SIP automatically every year as income grows">
+                <option value="0" selected>0% Step-Up</option>
+                <option value="5">+5%/yr Step-Up</option>
+                <option value="10">+10%/yr Step-Up</option>
+                <option value="15">+15%/yr Step-Up</option>
+              </select>
             </div>
-            <span class="field-help">Computes exact ₹ allocation split and historical post-tax outcome range.</span>
+            <span id="gdAmountHelp" class="field-help">Computes exact ₹ allocation split, optional annual SIP step-up, and post-tax outcome range.</span>
           </div>
 
           <div class="field">
@@ -139,10 +152,17 @@
       <div class="card blueprint-card">
         <div class="blueprint-top-row">
           <div class="eyebrow-inline"><span class="status-dot"></span>RECOMMENDED CATEGORY BLUEPRINT</div>
-          <button id="btnCopyPlanLink" class="btn btn-secondary btn-sm" type="button">Copy link to this plan</button>
+          <div class="blueprint-actions">
+            <button id="btnStressTestBlueprint" class="btn btn-secondary btn-sm" type="button">Stress-Test Basket →</button>
+            <button id="btnCopyPlanLink" class="btn btn-secondary btn-sm" type="button">Copy link</button>
+            <button id="btnPrintMemo" class="btn btn-secondary btn-sm" type="button">Print / Save PDF</button>
+          </div>
         </div>
         <h2 id="gdHeadline" class="section-serif">Loading recommendation…</h2>
         <p id="gdSummary" class="blueprint-summary"></p>
+
+        <!-- Reverse Goal Required SIP Banner (shown in Target Goal mode) -->
+        <div id="gdReverseBox" class="reverse-goal-box hidden"></div>
 
         <div id="gdAllocBar" class="alloc-bar" aria-label="Recommended category split"></div>
         <div id="gdAllocLegend" class="alloc-legend"></div>
@@ -222,10 +242,14 @@
               <select id="scrSortBy">
                 <option value="customScore" selected>Custom Rule Score</option>
                 <option value="roll3Beat">Rolling 3Y Beat Rate (%)</option>
+                <option value="worst3Y">Best Worst-3Y Stretch</option>
                 <option value="downsideCapture">Lowest Downside Capture</option>
                 <option value="sortino">Sortino Ratio (Rf 6.5%)</option>
+                <option value="maxDD">Shallowest Max Drawdown</option>
+                <option value="rSquared">Lowest R² (Most Active)</option>
                 <option value="trail3Y">Trailing 3Y CAGR (Naive)</option>
                 <option value="ter">Lowest Expense Ratio (TER)</option>
+                <option value="name">Scheme Name (A–Z)</option>
               </select>
             </div>
             <div class="field">
@@ -286,6 +310,70 @@
         </div>
       </div>
 
+      <!-- Tickertape-Style Hard Filter Cutoffs -->
+      <details class="card details-card filter-cutoffs-card" id="scrAdvancedFilters">
+        <summary class="details-summary">
+          <span>Hard Filter Cutoffs (TER, Rolling Beat Rate, Crash Limit, Watchlist)</span>
+          <span id="fltActiveBadge" class="meta-tag">NO CUTOFFS ACTIVE ↓</span>
+        </summary>
+        <div class="cutoff-grid">
+          <div class="field">
+            <label for="fltMaxTer">MAX DIRECT TER (%)</label>
+            <select id="fltMaxTer">
+              <option value="">Any Fee</option>
+              <option value="0.30">≤ 0.30% (Ultra Low)</option>
+              <option value="0.60">≤ 0.60% (Low Cost)</option>
+              <option value="0.85">≤ 0.85% (Moderate)</option>
+              <option value="1.00">≤ 1.00%</option>
+              <option value="1.25">≤ 1.25%</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="fltMinBeat">MIN ROLL 3Y BEAT (%)</label>
+            <select id="fltMinBeat">
+              <option value="">Any Beat Rate</option>
+              <option value="50">≥ 50% of 3Y windows</option>
+              <option value="60">≥ 60% of 3Y windows</option>
+              <option value="70">≥ 70% of 3Y windows</option>
+              <option value="80">≥ 80% of 3Y windows</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="fltMaxDownCap">MAX DOWNSIDE CAPTURE</label>
+            <select id="fltMaxDownCap">
+              <option value="">Any Crash Sensitivity</option>
+              <option value="80">≤ 80% (Strong Cushion)</option>
+              <option value="90">≤ 90% (Defensive)</option>
+              <option value="95">≤ 95%</option>
+              <option value="100">≤ 100% (No Worse Than Index)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="fltMinYears">MIN TRACK RECORD</label>
+            <select id="fltMinYears">
+              <option value="">Any History</option>
+              <option value="3">≥ 3 Years</option>
+              <option value="5">≥ 5 Years</option>
+              <option value="7">≥ 7 Years</option>
+              <option value="10">≥ 10 Years</option>
+            </select>
+          </div>
+        </div>
+        <div class="cutoff-foot">
+          <div class="cutoff-checks">
+            <label class="checkbox-label">
+              <input id="fltHideCloset" type="checkbox" />
+              <span>Hide Closet Indexers (R² &gt; 0.94 + High Fee)</span>
+            </label>
+            <label class="checkbox-label">
+              <input id="fltWatchlistOnly" type="checkbox" />
+              <span>Watchlist Only (★ <span id="fltWatchlistCount">0</span>)</span>
+            </label>
+          </div>
+          <button id="btnResetFilters" class="btn btn-secondary btn-sm" type="button">Reset Cutoffs</button>
+        </div>
+      </details>
+
       <div class="card">
         <div class="card-head">
           <h3>Process Map: Crash Loss vs. Rolling 3Y Median Return</h3>
@@ -303,16 +391,17 @@
           <table class="data-table" id="screenerTable">
             <thead>
               <tr>
-                <th>Scheme &amp; Mandate</th>
-                <th class="num" title="Weighted 0-100 score from your Custom Rule sliders above">Score</th>
-                <th class="num" title="Annual fund fee (Direct plan). 0.50% = Rs 500/yr per Rs 1 Lakh invested">TER</th>
-                <th class="num" title="% of all historical 3-year rolling periods where this fund beat its TRI benchmark">Roll 3Y Beat</th>
-                <th class="num" title="Worst annualized return over any 3-year stretch in the fund's history">Worst 3Y</th>
-                <th class="num" title="How much the fund fell when its benchmark fell. Under 90% = strong crash cushion">Down Cap.</th>
-                <th class="num" title="Return earned per unit of downside volatility above a 6.5% safe FD rate. Higher is better">Sortino</th>
-                <th class="num" title="Deepest peak-to-bottom percentage fall endured by investors">Max DD</th>
-                <th class="num" title="How closely the fund mirrors its index (0 to 1). Over 0.94 with high TER = Closet Indexer">R² vs TRI</th>
-                <th class="num" title="Point-to-point return over the last 3 years (use with caution — heavily timing-dependent)">Trail 3Y</th>
+                <th class="cmp-col" title="Select 2 to 4 funds to compare side-by-side &amp; check overlap">Cmp</th>
+                <th class="sortable" data-sort="name" data-default-dir="asc" aria-sort="none"><button type="button" class="sort-th-btn">Scheme &amp; Mandate <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable active-sort" data-sort="customScore" data-default-dir="desc" aria-sort="descending" title="Weighted 0-100 score from your Custom Rule sliders above"><button type="button" class="sort-th-btn">Score <span class="sort-ind" aria-hidden="true">↓</span></button></th>
+                <th class="num sortable" data-sort="ter" data-default-dir="asc" aria-sort="none" title="Annual fund fee (Direct plan). 0.50% = Rs 500/yr per Rs 1 Lakh invested"><button type="button" class="sort-th-btn">TER <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable" data-sort="roll3Beat" data-default-dir="desc" aria-sort="none" title="% of all historical 3-year rolling periods where this fund beat its TRI benchmark"><button type="button" class="sort-th-btn">Roll 3Y Beat <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable" data-sort="worst3Y" data-default-dir="desc" aria-sort="none" title="Worst annualized return over any 3-year stretch in the fund's history"><button type="button" class="sort-th-btn">Worst 3Y <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable" data-sort="downsideCapture" data-default-dir="asc" aria-sort="none" title="How much the fund fell when its benchmark fell. Under 90% = strong crash cushion"><button type="button" class="sort-th-btn">Down Cap. <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable" data-sort="sortino" data-default-dir="desc" aria-sort="none" title="Return earned per unit of downside volatility above a 6.5% safe FD rate. Higher is better"><button type="button" class="sort-th-btn">Sortino <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable" data-sort="maxDD" data-default-dir="desc" aria-sort="none" title="Deepest peak-to-bottom percentage fall endured by investors"><button type="button" class="sort-th-btn">Max DD <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable" data-sort="rSquared" data-default-dir="asc" aria-sort="none" title="How closely the fund mirrors its index (0 to 1). Over 0.94 with high TER = Closet Indexer"><button type="button" class="sort-th-btn">R² vs TRI <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable" data-sort="trail3Y" data-default-dir="desc" aria-sort="none" title="Point-to-point return over the last 3 years (use with caution — heavily timing-dependent)"><button type="button" class="sort-th-btn">Trail 3Y <span class="sort-ind" aria-hidden="true">↕</span></button></th>
                 <th>Flags</th>
                 <th>Audit</th>
               </tr>
@@ -323,17 +412,26 @@
       </div>
     </section>
 
-    <!-- ==================== TAB 3: TEST STRATEGIES (WALK-FORWARD LAB) ==================== -->
+    <!-- ==================== TAB 3: TEST STRATEGIES (WALK-FORWARD, STRESS TEST & TAX HARVEST) ==================== -->
     <section id="tab-backtest" class="tab-pane">
       <header class="doc-hero">
         <div class="eyebrow-row">
-          <span class="status-pill"><span class="status-dot"></span>SECTION 03 · WALK-FORWARD VALIDATION</span>
+          <span class="status-pill"><span class="status-dot"></span>SECTION 03 · EMPIRICAL LAB</span>
           <span class="meta-tag">ZERO LOOK-AHEAD · FIFO INDIAN TAX</span>
         </div>
-        <h2 class="doc-title">Test selection rules <em>out-of-sample</em> across history</h2>
-        <p class="pane-lead">Evaluates every selection rule on every historical quarterly start date using strictly pre-decision data — deducting Indian STCG/LTCG taxes, exit loads, and including any merged or closed schemes tracked in the dataset.</p>
+        <h2 class="doc-title">Test rules, stress-test baskets &amp; <em>optimize tax</em></h2>
+        <p class="pane-lead">Validate selection rules out-of-sample across historical cohorts, stress-test a 2–5 fund portfolio through real Indian market crashes, or calculate annual ₹1.25L LTCG tax-harvesting savings.</p>
       </header>
 
+      <!-- Clean Swiss 3-View Sub-Switcher -->
+      <div id="tab3SubNav" class="sub-nav-bar" role="tablist" aria-label="Strategy Lab Modules">
+        <button type="button" class="sub-tab-btn active" data-sub="sub-wf" role="tab" aria-selected="true">01 · Walk-Forward Rules</button>
+        <button type="button" class="sub-tab-btn" data-sub="sub-stress" role="tab" aria-selected="false">02 · Portfolio Stress Test</button>
+        <button type="button" class="sub-tab-btn" data-sub="sub-tax" role="tab" aria-selected="false">03 · LTCG Tax Harvester (₹1.25L)</button>
+      </div>
+
+      <!-- Sub-View 01: Walk-Forward Lab -->
+      <div id="sub-wf" class="sub-pane active">
       <div class="card control-card">
         <div class="control-grid cols-4">
           <div class="field">
@@ -410,17 +508,17 @@
           <span id="wfCohortMeta" class="meta-tag"></span>
         </div>
         <div class="table-scroll">
-          <table class="data-table">
+          <table class="data-table" id="wfLeaderboardTable">
             <thead>
               <tr>
-                <th>Selection Rule</th>
-                <th class="num">Median Net XIRR</th>
-                <th class="num">Beat Index %</th>
-                <th class="num">Worst Cohort</th>
-                <th class="num">Avg Max DD</th>
-                <th class="num">Tax + Load Drag</th>
-                <th class="num">Switches</th>
-                <th class="num">Median Net Wealth</th>
+                <th class="sortable" data-sort="name" data-default-dir="asc" aria-sort="none"><button type="button" class="sort-th-btn">Selection Rule <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable active-sort" data-sort="medianXirrNet" data-default-dir="desc" aria-sort="descending"><button type="button" class="sort-th-btn">Median Net XIRR <span class="sort-ind" aria-hidden="true">↓</span></button></th>
+                <th class="num sortable" data-sort="beatIndexPct" data-default-dir="desc" aria-sort="none"><button type="button" class="sort-th-btn">Beat Index % <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable" data-sort="worstXirrNet" data-default-dir="desc" aria-sort="none"><button type="button" class="sort-th-btn">Worst Cohort <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable" data-sort="avgMaxDD" data-default-dir="desc" aria-sort="none"><button type="button" class="sort-th-btn">Avg Max DD <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable" data-sort="avgDragInr" data-default-dir="asc" aria-sort="none"><button type="button" class="sort-th-btn">Tax + Load Drag <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable" data-sort="avgSwitches" data-default-dir="asc" aria-sort="none"><button type="button" class="sort-th-btn">Switches <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable" data-sort="medianFinalValue" data-default-dir="desc" aria-sort="none"><button type="button" class="sort-th-btn">Median Net Wealth <span class="sort-ind" aria-hidden="true">↕</span></button></th>
               </tr>
             </thead>
             <tbody id="wfLeaderboardTbody"></tbody>
@@ -452,6 +550,143 @@
           <p class="micro-note"><strong>Reading Rank IC:</strong> Bars pointing <strong>right</strong> mean picking funds with that trait genuinely improved future returns or reduced crash falls. Bars pointing <strong>left</strong> mean chasing that metric mean-reverted.</p>
         </div>
       </div>
+      </div><!-- /#sub-wf -->
+
+      <!-- Sub-View 02: Whole-Portfolio Basket Stress Tester -->
+      <div id="sub-stress" class="sub-pane">
+        <div class="card control-card">
+          <div class="card-head">
+            <div>
+              <h3>Whole-Portfolio Basket Builder (2–5 Funds)</h3>
+              <span class="meta-tag" id="stressWeightSum">TOTAL WEIGHT: 100%</span>
+            </div>
+            <div class="blueprint-actions">
+              <button id="btnLoadBlueprint" class="btn btn-secondary btn-sm" type="button">Load Tab 1 Blueprint</button>
+              <button id="btnLoadCompareBasket" class="btn btn-secondary btn-sm" type="button">Load Compare Tray</button>
+              <button id="btnAddStressRow" class="btn btn-primary btn-sm" type="button">+ Add Fund</button>
+            </div>
+          </div>
+
+          <div id="stressRows" class="stress-rows"></div>
+
+          <div class="control-grid cols-4" style="margin-top:14px;">
+            <div class="field">
+              <label for="stMode">INVESTMENT MODE</label>
+              <select id="stMode">
+                <option value="sip" selected>Monthly SIP</option>
+                <option value="lumpsum">One-Time Lump Sum</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="stAmount" id="stAmountLabel">MONTHLY SIP (₹)</label>
+              <input id="stAmount" type="number" min="1000" step="1000" value="15000" />
+            </div>
+            <div class="field">
+              <label for="stStepUp">ANNUAL SIP STEP-UP</label>
+              <select id="stStepUp">
+                <option value="0" selected>0% Flat</option>
+                <option value="5">+5% / yr</option>
+                <option value="10">+10% / yr</option>
+                <option value="15">+15% / yr</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="stTaxSlab">TAX SLAB</label>
+              <select id="stTaxSlab">
+                <option value="0">0%</option>
+                <option value="10">10%</option>
+                <option value="20">20%</option>
+                <option value="30" selected>30%</option>
+              </select>
+            </div>
+          </div>
+          <div id="stressError" class="error-note hidden"></div>
+        </div>
+
+        <div id="stKpiGrid" class="kpi-grid"></div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Indian Market Crash Scorecard</h3>
+            <span class="meta-tag">PEAK-TO-TROUGH BASKET FALL VS. NIFTY 500 TRI</span>
+          </div>
+          <div id="stCrashGrid" class="crash-grid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Blended Portfolio vs. Nifty 500 TRI (₹)</h3>
+            <span id="stRangeMeta" class="meta-tag"></span>
+          </div>
+          <div id="stWealthChart" class="chart-wrap"></div>
+        </div>
+      </div><!-- /#sub-stress -->
+
+      <!-- Sub-View 03: India ₹1.25L/FY LTCG Tax-Harvesting Calculator -->
+      <div id="sub-tax" class="sub-pane">
+        <div class="card control-card">
+          <div class="card-head">
+            <div>
+              <h3>Annual ₹1,25,000 Equity LTCG Tax-Harvesting Simulator</h3>
+              <span class="meta-tag">POST-BUDGET 2024 · 12.5% LTCG / 20% STCG</span>
+            </div>
+          </div>
+          <div class="control-grid cols-4">
+            <div class="field">
+              <label for="txMode">INVESTMENT MODE</label>
+              <select id="txMode">
+                <option value="sip" selected>Monthly SIP</option>
+                <option value="lumpsum">One-Time Lump Sum</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="txAmount" id="txAmountLabel">MONTHLY SIP (₹)</label>
+              <input id="txAmount" type="number" min="1000" step="1000" value="25000" />
+            </div>
+            <div class="field">
+              <label for="txStepUp">ANNUAL SIP STEP-UP</label>
+              <select id="txStepUp">
+                <option value="0">0% Flat</option>
+                <option value="5">+5% / yr</option>
+                <option value="10" selected>+10% / yr</option>
+                <option value="15">+15% / yr</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="txYears">HOLDING HORIZON — <strong id="txYearsVal" class="accent-text">10 Years</strong></label>
+              <input id="txYears" type="range" min="3" max="20" step="1" value="10" />
+            </div>
+            <div class="field span-2">
+              <label for="txCagr">EXPECTED ANNUAL EQUITY RETURN (CAGR) — <strong id="txCagrVal" class="accent-text">12.0%</strong></label>
+              <input id="txCagr" type="range" min="8" max="16" step="0.5" value="12" />
+            </div>
+          </div>
+          <div id="txSummaryNote" class="insight-callout"></div>
+        </div>
+
+        <div id="txKpiGrid" class="kpi-grid"></div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Year-by-Year March Harvest Schedule</h3>
+            <span class="meta-tag">SELL &amp; IMMEDIATELY REBUY UNITS HELD ≥ 12 MONTHS</span>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Financial Year</th>
+                  <th class="num">Est. Portfolio Value</th>
+                  <th class="num">Tax-Free LTCG Harvested</th>
+                  <th class="num">LTCG Tax Saved (@12.5%)</th>
+                </tr>
+              </thead>
+              <tbody id="txLedgerTbody"></tbody>
+            </table>
+          </div>
+          <p class="micro-note"><strong>Practical Indian execution note:</strong> Only redeem units held ≥ 12 months (FIFO) to avoid 20% STCG and exit loads. Rebuy the same fund immediately to step up your cost basis cleanly (minor STT of ~0.001% and 1–2 day NAV movement apply).</p>
+        </div>
+      </div><!-- /#sub-tax -->
     </section>
 
     <!-- ==================== TAB 4: CHECK A PAST FUND (BACKTRACKER) ==================== -->
@@ -488,6 +723,15 @@
           <div class="field">
             <label for="btAmount" id="btAmountLabel">MONTHLY SIP (₹)</label>
             <input id="btAmount" type="number" min="1000" step="1000" value="15000" />
+          </div>
+          <div class="field">
+            <label for="btStepUp">ANNUAL SIP STEP-UP</label>
+            <select id="btStepUp">
+              <option value="0" selected>0% Flat</option>
+              <option value="5">+5% / yr</option>
+              <option value="10">+10% / yr</option>
+              <option value="15">+15% / yr</option>
+            </select>
           </div>
           <div class="field">
             <label for="btTriggerAlpha">EXIT RULE (3Y ALPHA &lt; X% FOR 4 QTRS)</label>
@@ -757,6 +1001,54 @@
           <div class="modal-footer">
             <button id="btnConfirmImport" class="btn btn-primary" type="button">Import &amp; Open in Backtracker</button>
           </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sticky Bottom Compare Tray (2-4 Funds Side-by-Side + Overlap) -->
+  <div id="compareTray" class="compare-tray hidden" role="region" aria-label="Fund comparison tray">
+    <div class="compare-tray-inner">
+      <div class="compare-tray-left">
+        <span class="eyebrow-inline">COMPARE TRAY</span>
+        <div id="compareChips" class="compare-chips"></div>
+      </div>
+      <div class="compare-tray-actions">
+        <button id="btnOpenCompare" class="btn btn-primary btn-sm" type="button" disabled>Compare Side-by-Side (0)</button>
+        <button id="btnCompareToStress" class="btn btn-secondary btn-sm" type="button" disabled>Stress-Test Basket</button>
+        <button id="btnClearCompare" class="btn btn-secondary btn-sm" type="button">Clear</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Side-by-Side 2-4 Fund Compare & Return Correlation Modal -->
+  <div id="compareModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="compareModalTitle">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h3 id="compareModalTitle">Side-by-Side Fund Comparison &amp; Return Overlap Matrix</h3>
+          <span id="cmpWindowMeta" class="meta-tag"></span>
+        </div>
+        <button id="btnCloseCompare" class="banner-close" type="button" aria-label="Close comparison">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="cmp-section">
+          <div class="eyebrow-inline" style="margin-bottom:8px;">01 · METRIC LEDGER (DIRECT-GROWTH)</div>
+          <div class="table-scroll">
+            <table class="data-table" id="cmpMetricTable"></table>
+          </div>
+        </div>
+
+        <div class="cmp-section" style="margin-top:18px;">
+          <div class="eyebrow-inline" style="margin-bottom:8px;">02 · NORMALIZED ₹1,00,000 GROWTH OVER COMMON HISTORY</div>
+          <div id="cmpGrowthChart" class="chart-wrap"></div>
+        </div>
+
+        <div class="cmp-section" style="margin-top:18px;">
+          <div class="eyebrow-inline" style="margin-bottom:8px;">03 · PAIRWISE MONTHLY RETURN CORRELATION (OVERLAP PROXY)</div>
+          <div id="cmpOverlapVerdict" class="insight-callout" style="margin-top:0; margin-bottom:12px;"></div>
+          <div id="cmpCorrMatrix" class="table-scroll"></div>
+          <p class="micro-note">Measures how tightly two funds move together month-by-month (0% = independent, 100% = identical movement). Pairs above <strong>92%</strong> behave nearly identically across rallies and crashes — adding a second fund rarely improves diversification.</p>
         </div>
       </div>
     </div>

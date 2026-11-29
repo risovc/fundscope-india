@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import csv
 import hashlib
 import hmac
 import json
@@ -614,6 +615,134 @@ def fetch_mfapi_monthly_history(code: str) -> dict[str, float]:
     return {ym: v[1] for ym, v in monthly.items()}
 
 
+BENCHMARKS_DIR = os.path.join(DATA_DIR, "benchmarks")
+
+TRI_DATE_FORMATS = (
+    "%Y-%m-%d",
+    "%d %b %Y",
+    "%d-%b-%Y",
+    "%d %B %Y",
+    "%d-%B-%Y",
+    "%d-%m-%Y",
+    "%d/%m/%Y",
+)
+
+
+def load_official_tri_monthly(bid: str) -> dict[str, float]:
+    """
+    If `data/benchmarks/{bid}.csv` exists (downloaded from niftyindices.com and merged via
+    `scripts/merge_tri_csvs.py`), load month-end TRI values as { 'YYYY-MM': tri_value }.
+    """
+    csv_path = os.path.join(BENCHMARKS_DIR, f"{bid}.csv")
+    if not os.path.isfile(csv_path):
+        return {}
+
+    monthly: dict[str, tuple[str, float]] = {}
+    with open(csv_path, "r", encoding="utf-8-sig", newline="") as fp:
+        reader = csv.reader(fp)
+        header = None
+        idx_date = -1
+        idx_val = -1
+        for raw_row in reader:
+            if not raw_row or all(not c.strip() for c in raw_row):
+                continue
+            cells = [c.strip() for c in raw_row]
+            if header is None:
+                lower = [c.lower() for c in cells]
+                for i, col in enumerate(lower):
+                    if "date" in col:
+                        idx_date = i
+                    elif "total returns" in col or col == "tri" or "tri" in col or "close" in col or "value" in col:
+                        idx_val = i
+                if idx_date >= 0 and idx_val >= 0:
+                    header = cells
+                    continue
+                if len(cells) >= 2:
+                    header = ["Date", "TRI"]
+                    idx_date, idx_val = 0, 1
+                else:
+                    continue
+            if idx_date >= len(cells) or idx_val >= len(cells):
+                continue
+            raw_dt = cells[idx_date].strip().strip('"').strip("'")
+            iso_dt = None
+            for fmt in TRI_DATE_FORMATS:
+                try:
+                    iso_dt = datetime.strptime(raw_dt, fmt).strftime("%Y-%m-%d")
+                    break
+                except ValueError:
+                    continue
+            if not iso_dt:
+                continue
+            try:
+                val = float(cells[idx_val].replace(",", "").strip())
+            except ValueError:
+                continue
+            if val <= 0:
+                continue
+            ym = iso_dt[:7]
+            if ym not in monthly or iso_dt > monthly[ym][0]:
+                monthly[ym] = (iso_dt, val)
+
+    return {ym: v[1] for ym, v in monthly.items()}
+
+
+def build_benchmark_series(bid: str, cat: dict, funds: list[dict], dates: list[str], template: dict) -> dict:
+    """
+    Build monthly benchmark NAVs on `dates`.
+    Priority 1: Official NSE TRI CSV from `data/benchmarks/{bid}.csv`, auto-extending any
+                trailing months after the CSV end date using live Direct Index fund returns.
+    Priority 2: Live AMFI Direct Index proxy (or category average where no index exists).
+    """
+    cat_funds = [f for f in funds if f["category"] == cat["id"]]
+    idx_funds = [f for f in cat_funds if f["isIndex"]]
+
+    def proxy_return(i: int) -> float:
+        src = idx_funds if any(f["navs"][i] and f["navs"][i - 1] for f in idx_funds) else cat_funds
+        rets = [f["navs"][i] / f["navs"][i - 1] - 1.0 for f in src if f["navs"][i] and f["navs"][i - 1]]
+        return sum(rets) / len(rets) if rets else 0.0
+
+    official_tri = load_official_tri_monthly(bid)
+    if len(official_tri) >= 12:
+        # Use exact month-to-month official TRI returns wherever consecutive CSV months exist,
+        # and seamlessly bridge leading/trailing months with proxy returns so nightly runs never go stale.
+        series = [100.0]
+        official_months_used = 0
+        for i in range(1, len(dates)):
+            ym_prev = dates[i - 1][:7]
+            ym_cur = dates[i][:7]
+            if ym_prev in official_tri and ym_cur in official_tri and official_tri[ym_prev] > 0:
+                r = official_tri[ym_cur] / official_tri[ym_prev] - 1.0
+                official_months_used += 1
+            else:
+                r = proxy_return(i)
+            series.append(round(series[-1] * (1.0 + r), 4))
+        last_csv_ym = max(official_tri.keys())
+        print(
+            f"[TRI] Loaded Official NSE TRI for {bid} ({official_months_used} monthly returns from CSV up to {last_csv_ym})",
+            flush=True,
+        )
+        return {
+            "id": bid,
+            "name": template["benchmarks"][bid]["name"] + " (Official NSE TRI)",
+            "category": cat["id"],
+            "source": "official_nse_tri",
+            "csvThrough": last_csv_ym,
+            "navs": series,
+        }
+
+    series = [100.0]
+    for i in range(1, len(dates)):
+        series.append(round(series[-1] * (1.0 + proxy_return(i)), 4))
+    return {
+        "id": bid,
+        "name": template["benchmarks"][bid]["name"] + " (Live AMFI Proxy)",
+        "category": cat["id"],
+        "source": "live_amfi_proxy",
+        "navs": series,
+    }
+
+
 def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int = 10) -> int:
     t0 = time.monotonic()
     with open(DEFAULT_UNIVERSE_PATH, "r", encoding="utf-8") as fp:
@@ -804,20 +933,7 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
     benchmarks = {}
     for cat in categories:
         bid = cat["benchmarkId"]
-        cat_funds = [f for f in funds if f["category"] == cat["id"]]
-        idx_funds = [f for f in cat_funds if f["isIndex"]]
-        series = [100.0]
-        for i in range(1, len(dates)):
-            src = idx_funds if any(f["navs"][i] and f["navs"][i - 1] for f in idx_funds) else cat_funds
-            rets = [f["navs"][i] / f["navs"][i - 1] - 1.0 for f in src if f["navs"][i] and f["navs"][i - 1]]
-            avg_r = sum(rets) / len(rets) if rets else 0.0
-            series.append(round(series[-1] * (1.0 + avg_r), 4))
-        benchmarks[bid] = {
-            "id": bid,
-            "name": template["benchmarks"][bid]["name"] + " (Live AMFI Proxy)",
-            "category": cat["id"],
-            "navs": series,
-        }
+        benchmarks[bid] = build_benchmark_series(bid, cat, funds, dates, template)
 
     meta = {
         "version": "2.0",

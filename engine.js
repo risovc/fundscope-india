@@ -675,7 +675,8 @@
       endIdx,
       schedule, // Array<Array<FundLike>>
       mode, // 'lumpsum' | 'sip'
-      amount, // Lump sum INR or Monthly SIP INR
+      amount, // Lump sum INR or initial Monthly SIP INR
+      stepUpPct = 0, // Annual SIP step-up % (e.g., 10 = +10% every 12 months)
       taxSlabPct,
       applyTaxes,
       applyExitLoad,
@@ -782,6 +783,7 @@
 
     // Track map of code -> fund object for mark-to-market & redemption
     const fundMap = new Map();
+    const stepContribs = [];
     let prevCodesKey = '';
 
     for (let step = 0; step <= endIdx - startIdx; step++) {
@@ -789,21 +791,26 @@
       const targets = schedule[step] || [];
       for (const f of targets) fundMap.set(f.code, f);
 
-      // 1. Fresh capital contribution
+      // 1. Fresh capital contribution (with optional annual SIP step-up)
+      let contribThisStep = 0;
       if (mode === 'lumpsum') {
         if (step === 0) {
-          cash += amount;
-          totalInvested += amount;
-          cashflows.push({ date: dates[idx], amount: -amount });
+          contribThisStep = amount;
+          cash += contribThisStep;
+          totalInvested += contribThisStep;
+          cashflows.push({ date: dates[idx], amount: -contribThisStep });
         }
       } else {
         // Monthly SIP (every month up to endIdx - 1; final month is valuation/redemption)
         if (idx < endIdx) {
-          cash += amount;
-          totalInvested += amount;
-          cashflows.push({ date: dates[idx], amount: -amount });
+          const yearBucket = Math.floor(step / 12);
+          contribThisStep = stepUpPct > 0 ? amount * Math.pow(1 + stepUpPct / 100, yearBucket) : amount;
+          cash += contribThisStep;
+          totalInvested += contribThisStep;
+          cashflows.push({ date: dates[idx], amount: -contribThisStep });
         }
       }
+      stepContribs.push(contribThisStep);
 
       // 2. Check if any currently held fund died/merged at `idx` -> forced liquidation into current targets
       for (const code of Array.from(lotsByCode.keys())) {
@@ -883,7 +890,7 @@
       let pk = 1.0;
       for (let i = 1; i < equityCurve.length; i++) {
         const prevVal = equityCurve[i - 1].value;
-        const contrib = startIdx + i < endIdx ? amount : 0;
+        const contrib = stepContribs[i] || 0;
         const denom = prevVal + contrib;
         const r = denom > 0 ? equityCurve[i].value / denom - 1 : 0;
         twIndex *= Math.max(0.1, 1 + r);
@@ -1208,6 +1215,7 @@
       entryDate,
       mode = 'sip',
       amount = 10000,
+      stepUpPct = 0,
       taxSlabPct = 30,
       applyTaxes = true,
       applyExitLoad = true,
@@ -1259,6 +1267,7 @@
       schedule: holdSchedule,
       mode,
       amount,
+      stepUpPct,
       taxSlabPct,
       applyTaxes,
       applyExitLoad,
@@ -1273,6 +1282,7 @@
       schedule: idxSchedule,
       mode,
       amount,
+      stepUpPct,
       taxSlabPct,
       applyTaxes,
       applyExitLoad,
@@ -1316,6 +1326,7 @@
       schedule: triggerSchedule,
       mode,
       amount,
+      stepUpPct,
       taxSlabPct,
       applyTaxes,
       applyExitLoad,
@@ -1501,6 +1512,7 @@
       horizonYears = 5,
       mode = 'sip', // 'sip' | 'lumpsum'
       amount = 10000,
+      stepUpPct = 0, // Annual SIP step-up %
       riskComfort = 'moderate', // 'low' | 'moderate' | 'high'
       taxSlabPct = 30,
     } = goalInput || {};
@@ -1825,7 +1837,16 @@
     // 4. Historical Portfolio Outcome Range (Unlucky P10 / Typical Median / Strong P90)
     // Simulate blended benchmark portfolio across EVERY historical rolling window of `winMonths`
     const winMonths = Math.max(6, Math.round(horizonYears * 12));
-    const totalInvested = mode === 'sip' ? amount * winMonths : amount;
+    const cumInvestedAt = (m) => {
+      if (mode !== 'sip') return amount;
+      let tot = 0;
+      const count = Math.min(m + 1, winMonths);
+      for (let i = 0; i < count; i++) {
+        tot += stepUpPct > 0 ? amount * Math.pow(1 + stepUpPct / 100, Math.floor(i / 12)) : amount;
+      }
+      return tot;
+    };
+    const totalInvested = cumInvestedAt(winMonths - 1);
     const cohortNetValues = [];
     const cohortNetXirrs = [];
     const cohortCurves = [];
@@ -1868,6 +1889,7 @@
         schedule: sched,
         mode,
         amount,
+        stepUpPct,
         taxSlabPct,
         applyTaxes: true,
         applyExitLoad: false,
@@ -1889,7 +1911,7 @@
       if (!vals.length) continue;
       growthPath.push({
         month: k,
-        invested: mode === 'sip' ? amount * Math.min(k + 1, winMonths) : amount,
+        invested: cumInvestedAt(k),
         p10: percentile(vals, 10),
         median: median(vals),
         p90: percentile(vals, 90),
@@ -1920,12 +1942,458 @@
     };
 
     return {
-      input: { horizonYears, mode, amount, riskComfort, taxSlabPct },
+      input: { horizonYears, mode, amount, stepUpPct, riskComfort, taxSlabPct },
       strategyHeadline,
       strategySummary,
       recommendedCategories,
       excludedCategories,
       projection,
+    };
+  }
+
+  // ---------- Tier 1 Module A: Reverse Goal Calculator ----------
+  /**
+   * Given a desired post-tax target corpus (e.g. Rs 50,00,000), computes the starting
+   * Monthly SIP (or Lump Sum) needed under Unlucky (P10), Typical (Median), and
+   * Strong (P90) historical markets using binary search against exact Indian FIFO taxation.
+   */
+  function solveReverseGoal(dataset, targetCorpusInr, goalInput) {
+    const target = Math.max(50000, Number(targetCorpusInr) || 2500000);
+    const baseInput = { ...(goalInput || {}) };
+
+    function solveForPercentile(key) {
+      let lo = 500;
+      let hi = Math.max(target, 500000);
+      for (let iter = 0; iter < 18; iter++) {
+        const mid = 0.5 * (lo + hi);
+        const r = recommendForGoal(dataset, { ...baseInput, amount: mid });
+        const val = r.projection[key].netValue;
+        if (val >= target) hi = mid;
+        else lo = mid;
+      }
+      // Round nicely to nearest Rs 500
+      return Math.max(1000, Math.ceil(hi / 500) * 500);
+    }
+
+    const reqConservative = solveForPercentile('conservative');
+    const reqTypical = solveForPercentile('typical');
+    const reqOptimistic = solveForPercentile('optimistic');
+
+    return {
+      targetCorpusInr: target,
+      mode: baseInput.mode || 'sip',
+      stepUpPct: baseInput.stepUpPct || 0,
+      horizonYears: baseInput.horizonYears || 5,
+      requiredAmount: {
+        conservative: reqConservative,
+        typical: reqTypical,
+        optimistic: reqOptimistic,
+      },
+    };
+  }
+
+  // ---------- Tier 1 Module B: Side-by-Side 2-4 Fund Compare + Return Correlation Matrix ----------
+  function pearsonCorrelation(xs, ys) {
+    if (xs.length !== ys.length || xs.length < 6) return NaN;
+    const mx = mean(xs);
+    const my = mean(ys);
+    let num = 0;
+    let dx2 = 0;
+    let dy2 = 0;
+    for (let i = 0; i < xs.length; i++) {
+      const a = xs[i] - mx;
+      const b = ys[i] - my;
+      num += a * b;
+      dx2 += a * a;
+      dy2 += b * b;
+    }
+    if (dx2 <= 1e-12 || dy2 <= 1e-12) return NaN;
+    return num / Math.sqrt(dx2 * dy2);
+  }
+
+  function compareFunds(dataset, fundCodes) {
+    const dates = dataset.dates;
+    const lastIdx = dates.length - 1;
+    const funds = fundCodes
+      .map((c) => dataset.funds.find((f) => f.code === c))
+      .filter(Boolean)
+      .slice(0, 4);
+
+    if (funds.length < 2) {
+      throw new Error('Select at least 2 funds to compare.');
+    }
+
+    // Find common overlapping monthly index range across all selected funds
+    let startIdx = 0;
+    let endIdx = lastIdx;
+    for (const f of funds) {
+      const b = validBounds(f.navs, lastIdx);
+      if (b.first > startIdx) startIdx = b.first;
+      if (b.last < endIdx) endIdx = b.last;
+    }
+    const commonMonths = Math.max(0, endIdx - startIdx);
+
+    const items = funds.map((f) => {
+      const catMeta = dataset.categories.find((c) => c.id === f.category);
+      const bench = dataset.benchmarks[catMeta.benchmarkId];
+      const metrics = computeFundMetrics(f, bench.navs, dates, lastIdx);
+
+      // Normalized Rs 1,00,000 curve over common window
+      const growthCurve = [];
+      const commonRets = [];
+      if (commonMonths >= 6 && isNum(f.navs[startIdx])) {
+        const baseNav = f.navs[startIdx];
+        for (let i = startIdx; i <= endIdx; i++) {
+          if (isNum(f.navs[i])) {
+            growthCurve.push({ date: dates[i], value: 100000 * (f.navs[i] / baseNav) });
+          }
+          if (i > startIdx && isNum(f.navs[i]) && isNum(f.navs[i - 1])) {
+            commonRets.push(f.navs[i] / f.navs[i - 1] - 1);
+          }
+        }
+      }
+      return { fund: f, metrics, benchmarkName: bench.name, growthCurve, commonRets };
+    });
+
+    // Pairwise monthly return correlation matrix (return-based overlap proxy)
+    const matrix = [];
+    let highestPair = null;
+    for (let i = 0; i < items.length; i++) {
+      const row = [];
+      for (let j = 0; j < items.length; j++) {
+        if (i === j) {
+          row.push(1.0);
+        } else {
+          // Pairwise overlap directly between i and j (even if a 3rd fund is younger)
+          const rA = [];
+          const rB = [];
+          for (let k = 1; k <= lastIdx; k++) {
+            const a0 = items[i].fund.navs[k - 1];
+            const a1 = items[i].fund.navs[k];
+            const b0 = items[j].fund.navs[k - 1];
+            const b1 = items[j].fund.navs[k];
+            if (isNum(a0) && isNum(a1) && isNum(b0) && isNum(b1) && a0 > 0 && b0 > 0) {
+              rA.push(a1 / a0 - 1);
+              rB.push(b1 / b0 - 1);
+            }
+          }
+          const corr = pearsonCorrelation(rA, rB);
+          row.push(corr);
+          if (j > i && isNum(corr)) {
+            if (!highestPair || corr > highestPair.corr) {
+              highestPair = { a: items[i].fund.name, b: items[j].fund.name, corr, months: rA.length };
+            }
+          }
+        }
+      }
+      matrix.push(row);
+    }
+
+    let overlapVerdict = 'Select funds with overlapping history to assess diversification.';
+    if (highestPair) {
+      const pct = Math.round(highestPair.corr * 100);
+      if (highestPair.corr >= 0.92) {
+        overlapVerdict = `High behavioral overlap (${pct}% monthly return correlation between ${highestPair.a} and ${highestPair.b}) — holding both adds very little extra diversification.`;
+      } else if (highestPair.corr >= 0.78) {
+        overlapVerdict = `Moderate overlap (${pct}% max correlation) — funds share broad market direction with some distinct style behavior.`;
+      } else {
+        overlapVerdict = `Strong diversification (${pct}% max correlation) — these funds behave meaningfully differently across market cycles.`;
+      }
+    }
+
+    return {
+      commonStartDate: commonMonths >= 6 ? dates[startIdx] : null,
+      commonEndDate: commonMonths >= 6 ? dates[endIdx] : null,
+      commonMonths,
+      items,
+      correlationMatrix: matrix,
+      highestPair,
+      overlapVerdict,
+    };
+  }
+
+  // ---------- Tier 1 Module C: Whole-Portfolio Basket Stress Tester ----------
+  const INDIA_CRASH_EPISODES = [
+    { id: 'midcap_2018', name: '2018–19 Mid/Smallcap Bear', start: '2018-01-01', end: '2019-08-01' },
+    { id: 'covid_2020',  name: 'COVID-19 Crash (2020)',     start: '2020-01-01', end: '2020-03-01' },
+    { id: 'rates_2022',  name: '2022 Global Rate-Hike Chop',start: '2021-10-01', end: '2022-06-01' },
+    { id: 'corr_2024',   name: '2024–25 Earnings / FII Dip',start: '2024-09-01', end: '2025-03-01' },
+  ];
+
+  function stressTestPortfolio(dataset, holdings, options) {
+    const {
+      mode = 'sip',
+      amount = 15000,
+      stepUpPct = 0,
+      taxSlabPct = 30,
+      applyTaxes = true,
+    } = options || {};
+
+    const dates = dataset.dates;
+    const lastIdx = dates.length - 1;
+    const validHoldings = holdings
+      .map((h) => ({
+        fund: dataset.funds.find((f) => f.code === h.code),
+        weight: Math.max(0, Number(h.weightPct) || 0),
+      }))
+      .filter((h) => h.fund && h.weight > 0);
+
+    if (!validHoldings.length) throw new Error('Add at least one fund with positive weight.');
+    const wSum = validHoldings.reduce((s, h) => s + h.weight, 0);
+    const normHoldings = validHoldings.map((h) => ({ fund: h.fund, weight: h.weight / wSum }));
+
+    // Common overlapping window across all basket holdings
+    let startIdx = 0;
+    let endIdx = lastIdx;
+    for (const h of normHoldings) {
+      const b = validBounds(h.fund.navs, lastIdx);
+      if (b.first > startIdx) startIdx = b.first;
+      if (b.last < endIdx) endIdx = b.last;
+    }
+    if (endIdx - startIdx < 12) {
+      throw new Error('Selected funds need at least 12 months of overlapping history to stress-test together.');
+    }
+
+    // Build rebalanced monthly blended NAV series (base 100) for the basket
+    const basketNavs = new Array(dates.length).fill(null);
+    basketNavs[startIdx] = 100.0;
+    for (let i = startIdx + 1; i <= endIdx; i++) {
+      let r = 0;
+      for (const h of normHoldings) {
+        const p0 = h.fund.navs[i - 1];
+        const p1 = h.fund.navs[i];
+        if (isNum(p0) && isNum(p1) && p0 > 0) r += h.weight * (p1 / p0 - 1);
+      }
+      basketNavs[i] = basketNavs[i - 1] * (1 + r);
+    }
+
+    const debtWeight = normHoldings
+      .filter((h) => h.fund.taxClass === 'debt')
+      .reduce((s, h) => s + h.weight, 0);
+    const basketFund = {
+      code: 'USER_BASKET',
+      name: 'Your Combined Portfolio',
+      taxClass: debtWeight > 0.5 ? 'debt' : 'equity',
+      navs: basketNavs,
+    };
+
+    const bench = dataset.benchmarks.NIFTY500_TRI || Object.values(dataset.benchmarks)[0];
+    const benchFund = {
+      code: bench.id,
+      name: bench.name,
+      taxClass: 'equity',
+      navs: bench.navs,
+    };
+
+    const steps = endIdx - startIdx + 1;
+    const basketSim = simulatePortfolioPath({
+      dates,
+      startIdx,
+      endIdx,
+      schedule: Array.from({ length: steps }, () => [basketFund]),
+      mode,
+      amount,
+      stepUpPct,
+      taxSlabPct,
+      applyTaxes,
+      applyExitLoad: false,
+      exitLoadPct: 0,
+      exitLoadMonths: 0,
+    });
+
+    const benchSim = simulatePortfolioPath({
+      dates,
+      startIdx,
+      endIdx,
+      schedule: Array.from({ length: steps }, () => [benchFund]),
+      mode,
+      amount,
+      stepUpPct,
+      taxSlabPct,
+      applyTaxes,
+      applyExitLoad: false,
+      exitLoadPct: 0,
+      exitLoadMonths: 0,
+    });
+
+    // Compute weighted-average standalone Max DD to quantify true diversification benefit
+    let weightedStandaloneDD = 0;
+    for (const h of normHoldings) {
+      let pk = h.fund.navs[startIdx];
+      let mdd = 0;
+      for (let i = startIdx; i <= endIdx; i++) {
+        const v = h.fund.navs[i];
+        if (isNum(v)) {
+          if (v > pk) pk = v;
+          const dd = v / pk - 1;
+          if (dd < mdd) mdd = dd;
+        }
+      }
+      weightedStandaloneDD += h.weight * mdd;
+    }
+
+    // Episode-by-episode Indian Crash Scorecard
+    const crashScorecard = [];
+    for (const ep of INDIA_CRASH_EPISODES) {
+      const sI = dates.findIndex((d) => d >= ep.start);
+      const eI = dates.findIndex((d) => d >= ep.end);
+      if (sI === -1 || eI === -1 || sI < startIdx || eI > endIdx) continue;
+      if (!isNum(basketNavs[sI]) || !isNum(basketNavs[eI]) || !isNum(bench.navs[sI]) || !isNum(bench.navs[eI])) continue;
+      const bRet = basketNavs[eI] / basketNavs[sI] - 1;
+      const idxRet = bench.navs[eI] / bench.navs[sI] - 1;
+      crashScorecard.push({
+        id: ep.id,
+        name: ep.name,
+        period: `${dates[sI].slice(0, 7)} → ${dates[eI].slice(0, 7)}`,
+        basketReturn: bRet,
+        benchmarkReturn: idxRet,
+        cushionDiff: bRet - idxRet,
+      });
+    }
+
+    return {
+      startDate: dates[startIdx],
+      endDate: dates[endIdx],
+      months: endIdx - startIdx,
+      benchmarkName: bench.name,
+      holdings: normHoldings.map((h) => ({ code: h.fund.code, name: h.fund.name, weightPct: Math.round(h.weight * 100) })),
+      basketSim,
+      benchSim,
+      weightedStandaloneDD,
+      diversificationBenefitDD: basketSim.maxDD - weightedStandaloneDD, // positive = basket fell less than parts
+      crashScorecard,
+    };
+  }
+
+  // ---------- Tier 1 Module D: India ₹1.25L/FY LTCG Tax-Harvesting Simulator ----------
+  /**
+   * Compares holding equity mutual funds untouched until exit vs. harvesting up to
+   * Rs 1,25,000 of long-term capital gains tax-free every financial year (after Year 1)
+   * and immediately reinvesting to step up cost basis (post-Budget 2024 rules: 12.5% LTCG).
+   */
+  function simulateTaxHarvesting(options) {
+    const {
+      mode = 'sip',
+      amount = 15000,
+      stepUpPct = 10,
+      horizonYears = 10,
+      expectedCagrPct = 12.0,
+    } = options || {};
+
+    const years = Math.max(2, Math.min(25, Math.round(horizonYears)));
+    const rAnn = Math.max(0.01, expectedCagrPct / 100);
+    const rMo = Math.pow(1 + rAnn, 1 / 12) - 1;
+    const totalMonths = years * 12;
+
+    // Track exact monthly equity lots for BOTH paths (same gross portfolio value, different cost basis!)
+    let grossVal = 0;
+    let totalInvested = 0;
+    let steppedUpBasis = 0;
+    let totalHarvestedExempt = 0;
+    const yearlyLedger = [];
+
+    // FIFO lots for BOTH paths (same gross portfolio value & STCG/LTCG clock; Path B steps up cost basis each year)
+    const lots = []; // Path B (with harvesting)
+    const noHarvestLots = []; // Path A (untouched until exit)
+    let nav = 100.0;
+
+    for (let m = 0; m < totalMonths; m++) {
+      if (m > 0) nav *= 1 + rMo;
+
+      let contrib = 0;
+      if (mode === 'lumpsum') {
+        if (m === 0) contrib = amount;
+      } else {
+        contrib = stepUpPct > 0 ? amount * Math.pow(1 + stepUpPct / 100, Math.floor(m / 12)) : amount;
+      }
+
+      if (contrib > 0) {
+        totalInvested += contrib;
+        steppedUpBasis += contrib;
+        lots.push({ month: m, units: contrib / nav, costNav: nav });
+        noHarvestLots.push({ month: m, units: contrib / nav, costNav: nav });
+      }
+
+      // End of each financial year (every 12th month before final exit): harvest up to Rs 1,25,000 LTCG tax-free!
+      const isYearEnd = (m + 1) % 12 === 0;
+      const yearNum = Math.floor(m / 12) + 1;
+      if (isYearEnd && yearNum < years) {
+        let harvestedThisYear = 0;
+        let remainingAllowance = LTCG_EXEMPTION_INR;
+        // Eligible lots: held >= 12 months AND in profit
+        for (const lot of lots) {
+          if (remainingAllowance <= 1) break;
+          if (m - lot.month < 12) continue;
+          const gainPerUnit = nav - lot.costNav;
+          if (gainPerUnit <= 0) continue;
+          const lotGain = lot.units * gainPerUnit;
+          if (lotGain <= remainingAllowance) {
+            // Sell & immediately rebuy entire lot -> cost basis steps up to current nav!
+            harvestedThisYear += lotGain;
+            steppedUpBasis += lotGain;
+            remainingAllowance -= lotGain;
+            lot.costNav = nav;
+            lot.month = m; // new holding clock starts on rebuy
+          } else {
+            // Partial harvest: split lot
+            const unitsToHarvest = remainingAllowance / gainPerUnit;
+            lot.units -= unitsToHarvest;
+            lots.push({ month: m, units: unitsToHarvest, costNav: nav });
+            harvestedThisYear += remainingAllowance;
+            steppedUpBasis += remainingAllowance;
+            remainingAllowance = 0;
+          }
+        }
+        totalHarvestedExempt += harvestedThisYear;
+        const curGross = lots.reduce((s, l) => s + l.units * nav, 0);
+        yearlyLedger.push({
+          year: yearNum,
+          portfolioValue: curGross,
+          harvestedGain: harvestedThisYear,
+          taxSavedThatYear: harvestedThisYear * LTCG_RATE_EQUITY,
+        });
+      }
+    }
+
+    // Final redemption at end of horizonYears
+    nav *= 1 + rMo;
+    grossVal = lots.reduce((s, l) => s + l.units * nav, 0);
+
+    // Path A: No Harvesting (untouched until exit; exact same FIFO 12m STCG/LTCG split)
+    const noHarvestLtcg = noHarvestLots
+      .filter((l) => totalMonths - l.month >= 12)
+      .reduce((s, l) => s + Math.max(0, l.units * (nav - l.costNav)), 0);
+    const noHarvestStcg = noHarvestLots
+      .filter((l) => totalMonths - l.month < 12)
+      .reduce((s, l) => s + Math.max(0, l.units * (nav - l.costNav)), 0);
+    const noHarvestTax =
+      Math.max(0, noHarvestLtcg - LTCG_EXEMPTION_INR) * LTCG_RATE_EQUITY +
+      noHarvestStcg * STCG_RATE_EQUITY;
+
+    // Path B: With Annual Harvesting (cost basis stepped up each year; remaining final-year gain also gets Rs 1.25L exemption)
+    const finalLtcg = lots
+      .filter((l) => totalMonths - l.month >= 12)
+      .reduce((s, l) => s + Math.max(0, l.units * (nav - l.costNav)), 0);
+    const finalStcg = lots
+      .filter((l) => totalMonths - l.month < 12)
+      .reduce((s, l) => s + Math.max(0, l.units * (nav - l.costNav)), 0);
+    const harvestTax =
+      Math.max(0, finalLtcg - LTCG_EXEMPTION_INR) * LTCG_RATE_EQUITY +
+      finalStcg * STCG_RATE_EQUITY;
+
+    const safeHarvestTax = Math.min(harvestTax, noHarvestTax);
+    const taxSaved = Math.max(0, noHarvestTax - safeHarvestTax);
+
+    return {
+      totalInvested,
+      finalGrossValue: grossVal,
+      totalHarvestedExempt,
+      noHarvestTax,
+      harvestTax: safeHarvestTax,
+      taxSaved,
+      noHarvestNet: grossVal - noHarvestTax,
+      harvestNet: grossVal - safeHarvestTax,
+      yearlyLedger,
     };
   }
 
@@ -1935,6 +2403,7 @@
     STCG_RATE_EQUITY,
     LTCG_RATE_EQUITY,
     STRATEGY_CATALOG,
+    INDIA_CRASH_EPISODES,
     mean,
     median,
     percentile,
@@ -1945,6 +2414,10 @@
     computeFundMetrics,
     analyzeHorizon,
     recommendForGoal,
+    solveReverseGoal,
+    compareFunds,
+    stressTestPortfolio,
+    simulateTaxHarvesting,
     rankCandidates,
     simulatePortfolioPath,
     runWalkForwardBacktest,

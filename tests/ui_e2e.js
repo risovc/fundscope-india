@@ -322,6 +322,51 @@ async function run() {
       }
     });
 
+    await check('Clickable column headers sort Compare & Strategy tables ascending and descending', async () => {
+      await cdp.setViewport(1440, 1080);
+      const info = await cdp.evalJs(`
+        window.FundScopeApp.switchTab('tab-screener');
+        const terBtn = document.querySelector('#screenerTable th[data-sort="ter"] .sort-th-btn');
+        terBtn.click(); // asc (lowest TER first)
+        const firstAsc = parseFloat(document.querySelector('#screenerTbody tr td:nth-child(4)').textContent);
+        const lastAsc = parseFloat(document.querySelector('#screenerTbody tr:last-child td:nth-child(4)').textContent);
+        const dirAsc = document.querySelector('#screenerTable th[data-sort="ter"]').getAttribute('aria-sort');
+        terBtn.click(); // desc (highest TER first)
+        const firstDesc = parseFloat(document.querySelector('#screenerTbody tr td:nth-child(4)').textContent);
+        const dirDesc = document.querySelector('#screenerTable th[data-sort="ter"]').getAttribute('aria-sort');
+        const syncedDrop = document.getElementById('scrSortBy').value;
+
+        // Also click Worst 3Y header and verify indicator + table update
+        document.querySelector('#screenerTable th[data-sort="worst3Y"] .sort-th-btn').click();
+        const worstSort = document.querySelector('#screenerTable th[data-sort="worst3Y"]').getAttribute('aria-sort');
+        document.getElementById('screenerTable').scrollIntoView({ block: 'center' });
+
+        // Test Tab 3 Strategy Leaderboard column sort too
+        window.FundScopeApp.switchTab('tab-backtest');
+        const ddBtn = document.querySelector('#wfLeaderboardTable th[data-sort="avgMaxDD"] .sort-th-btn');
+        ddBtn.click();
+        const wfSort = document.querySelector('#wfLeaderboardTable th[data-sort="avgMaxDD"]').getAttribute('aria-sort');
+
+        window.FundScopeApp.switchTab('tab-screener');
+        document.getElementById('screenerTable').closest('.card').scrollIntoView({ block: 'start' });
+        window.scrollBy(0, -70);
+        return { firstAsc, lastAsc, firstDesc, dirAsc, dirDesc, syncedDrop, worstSort, wfSort };
+      `);
+      if (
+        !(info.firstAsc <= info.lastAsc) ||
+        !(info.firstDesc >= info.firstAsc) ||
+        info.dirAsc !== 'ascending' ||
+        info.dirDesc !== 'descending' ||
+        info.syncedDrop !== 'ter' ||
+        info.worstSort !== 'descending' ||
+        info.wfSort !== 'descending'
+      ) {
+        throw new Error(`Column sort check failed: ${JSON.stringify(info)}`);
+      }
+      await sleep(120);
+      await cdp.screenshot('v4_screener_column_sort.png');
+    });
+
     await check('Opening a shared plan link restores the same four answers', async () => {
       await cdp.send('Page.navigate', { url: 'about:blank' });
       await sleep(200);
@@ -340,6 +385,114 @@ async function run() {
       if (info.y !== '3' || info.m !== 'lumpsum' || info.a !== '250000' || info.t !== '20' || info.r !== 'low' || !info.invested.includes('2,50,000')) {
         throw new Error(`Plan link restore failed: ${JSON.stringify(info)}`);
       }
+    });
+
+    await check('Tier 1: Step-Up SIP & Reverse Goal Target Solver work cleanly on Tab 1', async () => {
+      await cdp.setViewport(1440, 1080);
+      const info = await cdp.evalJs(`
+        window.FundScopeApp.switchTab('tab-guide');
+        document.querySelector('#gdHorizonPills [data-years="7"]').click();
+        document.getElementById('gdMode').value = 'sip';
+        document.getElementById('gdMode').dispatchEvent(new Event('change'));
+        document.getElementById('gdStepUp').value = '10';
+        document.getElementById('gdStepUp').dispatchEvent(new Event('change'));
+        document.querySelector('#gdGoalModePills [data-goal-mode="target"]').click();
+        document.getElementById('gdTargetCorpus').value = '3000000';
+        document.getElementById('gdTargetCorpus').dispatchEvent(new Event('input'));
+        const revTiles = document.querySelectorAll('#gdReverseBox .rev-tile').length;
+        const revText = document.getElementById('gdReverseBox').innerText;
+        const hash = window.location.hash;
+        document.querySelector('#gdGoalModePills [data-goal-mode="invest"]').click();
+        return { revTiles, revText, hash, hasNaN: /\\bNaN\\b/.test(revText) };
+      `);
+      if (info.revTiles !== 3 || info.hasNaN || !info.hash.includes('su=10') || !info.hash.includes('gm=target')) {
+        throw new Error(`Reverse goal / Step-Up check failed: ${JSON.stringify(info)}`);
+      }
+    });
+
+    await check('Tier 1: Hard Filter Cutoffs, Watchlist & Side-by-Side Compare + Correlation Matrix on Tab 2', async () => {
+      const info = await cdp.evalJs(`
+        window.FundScopeApp.switchTab('tab-screener');
+        document.getElementById('scrAdvancedFilters').open = true;
+        const allRows = document.querySelectorAll('#screenerTbody tr').length;
+        document.getElementById('fltMaxTer').value = '0.85';
+        document.getElementById('fltMaxTer').dispatchEvent(new Event('change'));
+        const afterTer = document.querySelectorAll('#screenerTbody tr').length;
+        document.getElementById('btnResetFilters').click();
+
+        // Watchlist star toggle + Watchlist-Only filter
+        const firstStar = document.querySelector('#screenerTbody .star-btn');
+        firstStar.click();
+        document.getElementById('fltWatchlistOnly').checked = true;
+        document.getElementById('fltWatchlistOnly').dispatchEvent(new Event('change'));
+        const watchRows = document.querySelectorAll('#screenerTbody tr').length;
+        document.getElementById('btnResetFilters').click();
+
+        // Select 3 funds into Compare Tray & open Compare Modal
+        const chks = Array.from(document.querySelectorAll('#screenerTbody .scr-cmp-chk')).slice(0, 3);
+        chks.forEach((c) => c.click());
+        document.getElementById('btnOpenCompare').click();
+        return {
+          allRows,
+          afterTer,
+          watchRows,
+          modalVisible: !document.getElementById('compareModal').classList.contains('hidden'),
+          cmpSvgPaths: document.querySelectorAll('#cmpGrowthChart svg path').length,
+          corrRows: document.querySelectorAll('#cmpCorrMatrix tbody tr').length,
+          verdictLen: document.getElementById('cmpOverlapVerdict').innerText.length,
+          hasNaN: /\\bNaN\\b/.test(document.getElementById('compareModal').innerText),
+        };
+      `);
+      if (
+        !(info.afterTer <= info.allRows) ||
+        info.watchRows !== 1 ||
+        !info.modalVisible ||
+        info.cmpSvgPaths < 2 ||
+        info.corrRows !== 3 ||
+        info.verdictLen < 20 ||
+        info.hasNaN
+      ) {
+        throw new Error(`Compare / Cutoffs / Watchlist check failed: ${JSON.stringify(info)}`);
+      }
+      await sleep(120);
+      await cdp.screenshot('v5_compare_overlap_modal.png');
+      await cdp.evalJs(`document.getElementById('btnCloseCompare').click(); document.getElementById('btnClearCompare').click();`);
+    });
+
+    await check('Tier 1: Tab 3 Portfolio Stress Tester & Indian Crash Scorecard', async () => {
+      const info = await cdp.evalJs(`
+        window.FundScopeApp.switchTab('tab-backtest');
+        window.FundScopeApp.switchTab3Sub('sub-stress');
+        document.getElementById('btnLoadBlueprint').click();
+        return {
+          kpis: document.querySelectorAll('#stKpiGrid .kpi-card').length,
+          crashes: document.querySelectorAll('#stCrashGrid .crash-card').length,
+          svgPaths: document.querySelectorAll('#stWealthChart svg path').length,
+          hasNaN: /\\bNaN\\b/.test(document.getElementById('sub-stress').innerText),
+        };
+      `);
+      if (info.kpis !== 4 || info.crashes < 3 || info.svgPaths !== 2 || info.hasNaN) {
+        throw new Error(`Stress tester check failed: ${JSON.stringify(info)}`);
+      }
+      await sleep(120);
+      await cdp.screenshot('v5_portfolio_stress_test.png');
+    });
+
+    await check('Tier 1: Tab 3 India ₹1.25L/FY LTCG Tax Harvester', async () => {
+      const info = await cdp.evalJs(`
+        window.FundScopeApp.switchTab3Sub('sub-tax');
+        return {
+          kpis: document.querySelectorAll('#txKpiGrid .kpi-card').length,
+          ledgerRows: document.querySelectorAll('#txLedgerTbody tr').length,
+          summary: document.getElementById('txSummaryNote').innerText,
+          hasNaN: /\\bNaN\\b/.test(document.getElementById('sub-tax').innerText),
+        };
+      `);
+      if (info.kpis !== 4 || info.ledgerRows < 8 || !/₹/.test(info.summary) || info.hasNaN) {
+        throw new Error(`Tax harvester check failed: ${JSON.stringify(info)}`);
+      }
+      await sleep(120);
+      await cdp.screenshot('v5_ltcg_tax_harvester.png');
     });
 
     await check('Zero console errors or uncaught JS exceptions', async () => {

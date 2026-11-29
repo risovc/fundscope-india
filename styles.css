@@ -1179,11 +1179,11 @@ input[type="range"] {
 
 .data-table th {
   text-align: left;
-  padding: 9px 10px;
+  padding: 9px 7px;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--text-muted);
   border-bottom: 1px solid var(--border-strong);
@@ -1191,7 +1191,7 @@ input[type="range"] {
 }
 
 .data-table td {
-  padding: 10px 10px;
+  padding: 10px 7px;
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
@@ -1572,4 +1572,495 @@ input[type="range"] {
 .beat-dots i.on {
   background: var(--accent);
   border-color: var(--accent);
+}
+
+/* ---------- Clickable Column Header Sorting ---------- */
+.data-table th.sortable {
+  padding: 0;
+}
+
+.sort-th-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+  padding: 9px 7px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.data-table th.num .sort-th-btn {
+  justify-content: flex-end;
+}
+
+.sort-ind {
+  font-size: 11px;
+  opacity: 0.35;
+  transition: opacity 0.12s ease;
+}
+
+.sort-th-btn:hover {
+  color: var(--text-primary);
+}
+
+.sort-th-btn:hover .sort-ind {
+  opacity: 0.85;
+}
+
+.data-table th.active-sort .sort-th-btn {
+  color: var(--accent);
+}
+
+.data-table th.active-sort .sort-ind {
+  opacity: 1;
+  color: var(--accent);
+}
+
+/* ---------- Tier 1 Swiss Controls: Step-Up, Reverse Goal, Cutoffs, Sub-Nav, Watchlist, Compare Tray & Print ---------- */
+.field-head-split {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.field-head-split label {
+  margin: 0;
+}
+
+.mini-seg {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--bg-surface-alt);
+}
+
+.mini-seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.mini-seg-btn.active {
+  background: var(--accent);
+  color: #FFFFFF;
+}
+
+.inline-pair.cols-3-compact {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr 1.05fr;
+  gap: 8px;
+}
+
+.blueprint-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.reverse-goal-box {
+  margin-top: 14px;
+  margin-bottom: 14px;
+  padding: 13px 15px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+}
+
+.reverse-goal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.reverse-goal-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.rev-tile {
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.rev-tile.is-typical {
+  border-color: var(--accent);
+}
+
+.rev-tile-k {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.rev-tile-v {
+  margin-top: 3px;
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+/* Watchlist star & Compare toggle */
+.star-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  border-radius: 4px;
+  width: 26px;
+  height: 26px;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.star-btn:hover {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
+.star-btn.is-starred {
+  background: var(--amber-soft);
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
+.star-inline {
+  width: 20px;
+  height: 20px;
+  font-size: 12px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.rec-fund-foot {
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.rec-fund-foot-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cmp-toggle-btn.is-picked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Tab 2 Hard Filter Cutoffs */
+.filter-cutoffs-card .cutoff-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.cutoff-foot {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.cutoff-checks {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.data-table th.cmp-col,
+.data-table td.cmp-col {
+  width: 28px;
+  text-align: center;
+  padding-left: 4px;
+  padding-right: 4px;
+}
+
+.scheme-name-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Tab 3 Swiss Sub-Nav */
+.sub-nav-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sub-tab-btn {
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.sub-tab-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.sub-tab-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #FFFFFF;
+}
+
+.sub-pane {
+  display: none;
+}
+
+.sub-pane.active {
+  display: block;
+}
+
+/* Portfolio Stress Test Basket Rows & Crash Scorecard */
+.stress-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stress-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 110px 36px;
+  gap: 8px;
+  align-items: center;
+}
+
+.crash-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.crash-card {
+  padding: 13px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.crash-title {
+  font-weight: 650;
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+
+.crash-period {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.crash-nums {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+/* Sticky Bottom Compare Tray */
+.compare-tray {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 90;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-strong);
+}
+
+.compare-tray-inner {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 10px 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.compare-tray-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.compare-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cmp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.cmp-chip button {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 2px;
+}
+
+.compare-tray-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modal-card.modal-wide {
+  max-width: 960px;
+}
+
+/* Pairwise Return Correlation Matrix */
+.corr-table th,
+.corr-table td {
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.corr-table th:first-child,
+.corr-table td:first-child {
+  text-align: left;
+  font-family: var(--font-sans);
+  font-weight: 600;
+}
+
+.corr-self { background: var(--bg-tint); color: var(--text-muted); }
+.corr-high { background: var(--red-soft); color: var(--red); font-weight: 700; }
+.corr-mid  { background: var(--amber-soft); color: var(--amber); font-weight: 600; }
+.corr-low  { background: var(--green-soft); color: var(--green); font-weight: 600; }
+
+@media (max-width: 1020px) {
+  .filter-cutoffs-card .cutoff-grid,
+  .crash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 720px) {
+  .inline-pair.cols-3-compact,
+  .reverse-goal-grid,
+  .filter-cutoffs-card .cutoff-grid,
+  .crash-grid { grid-template-columns: minmax(0, 1fr); }
+  .stress-row { grid-template-columns: minmax(0, 1fr) 86px 32px; }
+  .compare-tray-inner { padding: 10px 14px; }
+}
+
+/* ---------- Printable 1-Page Swiss Research Memo (@media print) ---------- */
+@media print {
+  @page { margin: 12mm; }
+  html, body {
+    background: #FFFFFF !important;
+    color: #18181B !important;
+    font-size: 11px !important;
+  }
+  .app-header,
+  .provenance-strip,
+  .wizard-card,
+  .blueprint-actions,
+  .gd-screen-btn,
+  .rec-fund-foot,
+  .details-card,
+  .compare-tray,
+  .modal-backdrop,
+  .app-footer,
+  .sub-nav-bar {
+    display: none !important;
+  }
+  .main-container {
+    max-width: 100% !important;
+    padding: 0 !important;
+  }
+  .card {
+    background: #FFFFFF !important;
+    border: 1px solid #D4D4D8 !important;
+    padding: 12px 14px !important;
+    margin-bottom: 12px !important;
+    break-inside: avoid;
+  }
+  .rec-fund-card,
+  .proj-tile,
+  .excluded-item {
+    break-inside: avoid;
+    background: #FAFAFA !important;
+  }
+  .rec-funds-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+  .doc-title {
+    font-size: 22px !important;
+  }
 }

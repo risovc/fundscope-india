@@ -338,5 +338,79 @@ check('Goal Advisor: allocations sum to 100%, Arbitrage prioritized at 30% slab 
   assert.ok(/arbitrage/i.test(topShortFund.name), `Expected Arbitrage first for 30% slab <1Y, got ${topShortFund.name}`);
 });
 
+check('Tier 1 Step-Up SIP: +10%/yr step-up increases invested capital & final wealth over flat SIP', () => {
+  const flat = E.recommendForGoal(dataset, { horizonYears: 5, mode: 'sip', amount: 10000, stepUpPct: 0, riskComfort: 'moderate', taxSlabPct: 30 });
+  const step = E.recommendForGoal(dataset, { horizonYears: 5, mode: 'sip', amount: 10000, stepUpPct: 10, riskComfort: 'moderate', taxSlabPct: 30 });
+  // Year 1: 1.2L, Y2: 1.32L, Y3: 1.452L, Y4: 1.5972L, Y5: 1.75692L = 7,32,612
+  assert.ok(Math.abs(flat.projection.totalInvested - 600000) < 1);
+  assert.ok(Math.abs(step.projection.totalInvested - 732612) < 2, `Expected ~732612, got ${step.projection.totalInvested}`);
+  assert.ok(step.projection.typical.netValue > flat.projection.typical.netValue);
+  assert.strictEqual(step.projection.path[step.projection.path.length - 1].invested, step.projection.totalInvested);
+});
+
+check('Tier 1 Reverse Goal Solver: solves required SIP accurately (Unlucky >= Typical >= Strong)', () => {
+  const rev = E.solveReverseGoal(dataset, 2500000, { horizonYears: 7, mode: 'sip', stepUpPct: 10, riskComfort: 'moderate', taxSlabPct: 30 });
+  assert.ok(rev.requiredAmount.conservative >= rev.requiredAmount.typical);
+  assert.ok(rev.requiredAmount.typical >= rev.requiredAmount.optimistic);
+  // Plug typical SIP back into recommendForGoal -> median net value should meet or closely exceed 25L
+  const verify = E.recommendForGoal(dataset, {
+    horizonYears: 7,
+    mode: 'sip',
+    amount: rev.requiredAmount.typical,
+    stepUpPct: 10,
+    riskComfort: 'moderate',
+    taxSlabPct: 30,
+  });
+  assert.ok(verify.projection.typical.netValue >= 2450000, `Expected >=24.5L, got ${verify.projection.typical.netValue}`);
+});
+
+check('Tier 1 Side-by-Side Compare: normalized 1L curve & symmetric Pearson correlation matrix', () => {
+  const cmp = E.compareFunds(dataset, ['FC_ACT_01', 'FC_ACT_05', 'LC_IDX_01']);
+  assert.strictEqual(cmp.items.length, 3);
+  assert.strictEqual(cmp.correlationMatrix.length, 3);
+  for (let i = 0; i < 3; i++) {
+    assert.strictEqual(cmp.correlationMatrix[i][i], 1.0);
+    for (let j = 0; j < 3; j++) {
+      assert.ok(Math.abs(cmp.correlationMatrix[i][j] - cmp.correlationMatrix[j][i]) < 1e-12);
+      assert.ok(cmp.correlationMatrix[i][j] >= -1 && cmp.correlationMatrix[i][j] <= 1);
+    }
+  }
+  assert.ok(Math.abs(cmp.items[0].growthCurve[0].value - 100000) < 0.01);
+  assert.ok(cmp.overlapVerdict.length > 20);
+});
+
+check('Tier 1 Whole-Portfolio Basket Stress Tester: blended XIRR, diversification benefit & Indian crash scorecard', () => {
+  const st = E.stressTestPortfolio(
+    dataset,
+    [
+      { code: 'FC_ACT_01', weightPct: 50 },
+      { code: 'MC_ACT_01', weightPct: 30 },
+      { code: 'SD_ACT_01', weightPct: 20 },
+    ],
+    { mode: 'sip', amount: 15000, stepUpPct: 10, taxSlabPct: 30, applyTaxes: true }
+  );
+  assert.ok(Number.isFinite(st.basketSim.xirrNet));
+  assert.ok(st.basketSim.finalNetValue > 0);
+  assert.ok(st.crashScorecard.length >= 3, `Expected >=3 crash episodes, got ${st.crashScorecard.length}`);
+  const covid = st.crashScorecard.find((c) => c.id === 'covid_2020');
+  assert.ok(covid && covid.basketReturn < 0 && covid.benchmarkReturn < 0);
+  // Adding 20% Short Duration Debt should cushion COVID crash vs Nifty 500 TRI
+  assert.ok(covid.cushionDiff > 0, `Expected positive COVID cushion with 20% debt, got ${covid.cushionDiff}`);
+});
+
+check('Tier 1 India ₹1.25L/FY LTCG Tax Harvester: legally saves significant LTCG tax on 10Y equity SIP', () => {
+  const tx = E.simulateTaxHarvesting({
+    mode: 'sip',
+    amount: 25000,
+    stepUpPct: 10,
+    horizonYears: 10,
+    expectedCagrPct: 12.0,
+  });
+  assert.ok(tx.totalHarvestedExempt > 400000, `Expected >4L exempt LTCG harvested over 10Y, got ${tx.totalHarvestedExempt}`);
+  assert.ok(tx.taxSaved > 50000, `Expected >50k tax saved over 10Y, got ${tx.taxSaved}`);
+  assert.ok(tx.harvestNet > tx.noHarvestNet);
+  assert.strictEqual(tx.yearlyLedger.length, 9);
+});
+
 console.log(`\nSummary: ${passed} passed, ${failed} failed.`);
 process.exit(failed > 0 ? 1 : 0);
