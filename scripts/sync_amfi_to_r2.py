@@ -45,6 +45,7 @@ AMFI_NAVALL_URLS = (
 )
 MFAPI_BASE_URL = "https://api.mfapi.in/mf"
 KUVERA_MIRROR_URL = "https://mf.captnemo.in/kuvera"
+KUVERA_SCHEMA_VERSION = 2  # v2: Kuvera AUM is strictly INR Millions (÷10 -> Cr); full non-clipped fund manager names
 AMFI_TER_CSV_URL = "https://raw.githubusercontent.com/captn3m0/india-mutual-fund-ter-tracker/main/data.csv"
 
 # Established Indian AMCs prioritized in fast `curated` mode (exact matching against official AMFI AMC headers)
@@ -311,7 +312,7 @@ def select_curated_codes(live_map: dict[str, dict], max_per_cat: int = 10) -> li
 
 
 def parse_kuvera_meta(payload: dict | list) -> dict:
-    """Extract real TER, AUM (Cr), and Fund Manager from mf.captnemo.in/kuvera/{ISIN} response."""
+    """Extract real TER, AUM (Cr), and full Fund Manager list from mf.captnemo.in/kuvera/{ISIN} response."""
     obj = payload[0] if isinstance(payload, list) and payload else (payload if isinstance(payload, dict) else {})
     if not obj:
         return {}
@@ -319,20 +320,39 @@ def parse_kuvera_meta(payload: dict | list) -> dict:
     for k in ("expense_ratio", "ter"):
         if obj.get(k) not in (None, ""):
             try:
-                out["ter"] = round(float(obj[k]), 2)
-                break
+                tval = float(obj[k])
+                if 0.01 <= tval <= 3.5:
+                    out["ter"] = round(tval, 2)
+                    break
             except (ValueError, TypeError):
                 pass
     for k in ("aum", "fund_size"):
         if obj.get(k) not in (None, ""):
             try:
                 val = float(obj[k])
-                out["aumCr"] = round(val / 100.0 if val > 250000 else val, 0)
-                break
+                if val > 0:
+                    # Kuvera / mf.captnemo.in reports `aum` in INR Millions (₹10 Lakhs = 0.1 Crore),
+                    # e.g. 1467850 == ₹1,46,785 Cr, 163195 == ₹16,320 Cr, 77855 == ₹7,786 Cr.
+                    out["aumCr"] = round(val / 10.0, 0)
+                    break
             except (ValueError, TypeError):
                 pass
     if obj.get("fund_manager"):
-        out["manager"] = str(obj["fund_manager"])[:80]
+        raw_mgr = " ".join(str(obj["fund_manager"]).split()).strip(" ;,")
+        if len(raw_mgr) > 240:
+            parts = [p.strip() for p in re.split(r"[;,]", raw_mgr) if p.strip()]
+            kept: list[str] = []
+            total = 0
+            for p in parts:
+                add = len(p) + (2 if kept else 0)
+                if total + add > 225 and kept:
+                    break
+                kept.append(p)
+                total += add
+            rem = len(parts) - len(kept)
+            raw_mgr = "; ".join(kept) + (f" (+{rem} more)" if rem > 0 else "")
+        if raw_mgr:
+            out["manager"] = raw_mgr
     return out
 
 
@@ -1116,7 +1136,10 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
         monthly_navs[ym_latest] = round(info["latestNav"], 4)
         monthly_navs = scrub_monthly_navs(monthly_navs, info["category"])
 
-        # Zero-clobber: always preserve previously verified TER/AUM/Manager if upstream fails today
+        # Zero-clobber: preserve previously verified TER/AUM/Manager if upstream fails today,
+        # except when upgrading from a pre-v2 Kuvera AUM unit schema (forces clean re-enrichment).
+        kuvera_schema_ver = int(rec.get("kuveraSchemaVersion", 0) or 0)
+        stale_kuvera_schema = kuvera_schema_ver < KUVERA_SCHEMA_VERSION
         ter = rec.get("ter", 0.20 if info["isIndex"] else 0.75)
         aum_cr = rec.get("aumCr", 0)
         manager = rec.get("manager", "")
@@ -1133,8 +1156,15 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
             ter_as_of = end_ym
 
         # 2. Kuvera ISIN enrichment for AUM, Fund Manager, and TER fallback
-        need_kuvera = (not ter_verified) or (aum_cr <= 0) or (not last_enriched) or (last_enriched[:7] != end_ym)
+        need_kuvera = (
+            stale_kuvera_schema
+            or (not ter_verified)
+            or (aum_cr <= 0)
+            or (not last_enriched)
+            or (last_enriched[:7] != end_ym)
+        )
         if enrich_kuvera and info.get("isin") and need_kuvera:
+            refreshed_aum = False
             try:
                 k_raw = json.loads(http_get_text(f"{KUVERA_MIRROR_URL}/{info['isin']}", retries=2, timeout=12))
                 k_meta = parse_kuvera_meta(k_raw)
@@ -1147,15 +1177,21 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
                 if "aumCr" in k_meta and k_meta["aumCr"] > 0:
                     aum_cr = k_meta["aumCr"]
                     aum_as_of = end_ym
+                    refreshed_aum = True
                     got_any = True
                 if "manager" in k_meta:
                     manager = k_meta["manager"]
                     got_any = True
                 if got_any:
                     last_enriched = today_iso
+                    kuvera_schema_ver = KUVERA_SCHEMA_VERSION
             except Exception as exc:
                 if len(kuvera_errors) < 3:
                     kuvera_errors.append(f"{info['isin']}: {exc}")
+            # Never carry forward a known pre-v2 mis-scaled AUM if re-fetch failed
+            if stale_kuvera_schema and not refreshed_aum:
+                aum_cr = 0
+                aum_as_of = ""
 
         updated = {
             **info,
@@ -1165,6 +1201,7 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
             "aumCr": aum_cr,
             "aumAsOf": aum_as_of,
             "manager": manager,
+            "kuveraSchemaVersion": kuvera_schema_ver,
             "lastEnriched": last_enriched,
             "lastSeenInAmfi": today_iso,
             "status": "active",
