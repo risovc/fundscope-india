@@ -90,7 +90,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261129e" />
+  <link rel="stylesheet" href="styles.css?v=20261129f" />
 </head>
 <body>
   <a href="#mainContent" class="skip-link">Skip to main content</a>
@@ -466,6 +466,7 @@
             <button id="btnExportScreenerCsv" class="btn btn-secondary btn-sm" type="button" title="Download currently filtered schemes as CSV">Export CSV</button>
           </div>
         </div>
+        <div class="mobile-swipe-hint" aria-hidden="true">SWIPE TABLE HORIZONTALLY →</div>
         <div class="table-scroll">
           <table class="data-table" id="screenerTable">
             <thead>
@@ -473,7 +474,7 @@
                 <th class="cmp-col" title="Select 2 to 4 funds to compare side-by-side &amp; check overlap">Cmp</th>
                 <th class="sortable sticky-col" data-sort="name" data-default-dir="asc" aria-sort="none"><button type="button" class="sort-th-btn">Scheme &amp; Mandate <span class="sort-ind" aria-hidden="true">↕</span></button></th>
                 <th class="num sortable active-sort" data-sort="customScore" data-default-dir="desc" aria-sort="descending" title="Weighted 0-100 score from your Custom Rule sliders above"><button type="button" class="sort-th-btn">Score <span class="sort-ind" aria-hidden="true">↓</span></button></th>
-                <th class="num sortable" data-sort="ter" data-default-dir="asc" aria-sort="none" title="Annual fund fee (Direct plan). For Arbitrage under SEBI 2026 norms, shows Base Expense Ratio (BER) with full Total TER in tooltip"><button type="button" class="sort-th-btn">TER <span class="sort-ind" aria-hidden="true">↕</span></button></th>
+                <th class="num sortable" data-sort="ter" data-default-dir="asc" aria-sort="none" title="Ranked consistently on SEBI 2026 Base Expense Ratio (BER, core AMC fee) across all categories; hover any fee to inspect Total TER incl. STT &amp; brokerage"><button type="button" class="sort-th-btn">BER / TER <span class="sort-ind" aria-hidden="true">↕</span></button></th>
                 <th class="num sortable" data-sort="roll3Beat" data-default-dir="desc" aria-sort="none" title="% of all historical 3-year rolling periods where this fund beat its TRI benchmark"><button type="button" class="sort-th-btn">Roll 3Y Beat <span class="sort-ind" aria-hidden="true">↕</span></button></th>
                 <th class="num sortable" data-sort="worst3Y" data-default-dir="desc" aria-sort="none" title="Worst annualized return over any 3-year stretch in the fund's history"><button type="button" class="sort-th-btn">Worst 3Y <span class="sort-ind" aria-hidden="true">↕</span></button></th>
                 <th class="num sortable" data-sort="downsideCapture" data-default-dir="asc" aria-sort="none"><button type="button" class="sort-th-btn" title="5Y monthly: how much the fund fell when its benchmark fell. Under 90% = strong crash cushion">Down Cap. <span class="th-help" aria-label="Downside capture over trailing 5Y monthly down months; under 90% means strong crash cushion">?</span> <span class="sort-ind" aria-hidden="true">↕</span></button></th>
@@ -596,6 +597,7 @@
           <h3>Out-of-Sample Strategy Leaderboard</h3>
           <span id="wfCohortMeta" class="meta-tag"></span>
         </div>
+        <div class="mobile-swipe-hint" aria-hidden="true">SWIPE TABLE HORIZONTALLY →</div>
         <div class="table-scroll">
           <table class="data-table" id="wfLeaderboardTable">
             <thead>
@@ -1211,9 +1213,8 @@
     </div>
   </footer>
 
-  <script src="engine.js?v=20261129e"></script>
-  <script src="charts.js?v=20261129e"></script>
-  <script src="app.js?v=20261129e"></script>
-  <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "1b69f0b100ff42ac87352913c8f587d3"}'></script><!-- End Cloudflare Web Analytics -->
+  <script src="engine.js?v=20261129f"></script>
+  <script src="charts.js?v=20261129f"></script>
+  <script src="app.js?v=20261129f"></script>
 </body>
 </html>

@@ -348,19 +348,26 @@
       const clamped = Number.isFinite(num) && num > 0 ? Math.max(minVal, Math.round(num)) : fallbackVal;
       inputEl.classList.add('input-invalid');
       if (errEl) {
-        errEl.textContent = `${label} must be at least ${fmtInr(minVal)} — using ${fmtInr(clamped)}.`;
+        errEl.textContent = `${label} must be at least ${fmtInr(minVal)} — ${syncField ? 'adjusted to' : 'using'} ${fmtInr(clamped)}.`;
         errEl.classList.remove('hidden');
       }
       if (syncField) {
         inputEl.value = String(clamped);
         inputEl.classList.remove('input-invalid');
+        if (errEl) {
+          // Keep the adjustment notice visible briefly even across the immediate re-render
+          errEl.dataset.holdUntil = String(Date.now() + 4000);
+        }
       }
       return clamped;
     }
     inputEl.classList.remove('input-invalid');
     if (errEl) {
-      errEl.textContent = '';
-      errEl.classList.add('hidden');
+      const holdUntil = Number(errEl.dataset.holdUntil || 0);
+      if (Date.now() > holdUntil) {
+        errEl.textContent = '';
+        errEl.classList.add('hidden');
+      }
     }
     return num;
   }
@@ -420,16 +427,11 @@
   function fmtFundFeeShort(fund) {
     if (fund.terVerified === false) return { text: '—', title: 'Fee could not be verified from scheme disclosures' };
     const hasBer = Number.isFinite(fund.ber) && fund.ber > 0;
-    if (fund.category === 'Liquid & Arbitrage' && hasBer && fund.ter - fund.ber >= 0.40) {
+    if (hasBer) {
+      const diverged = (fund.ter - fund.ber) >= 0.35;
       return {
-        text: `${fund.ber.toFixed(2)}% BER`,
-        title: `SEBI 2026 Base Expense Ratio: ${fund.ber.toFixed(2)}% | Total TER (incl. STT & futures brokerage): ${fund.ter.toFixed(2)}%`,
-      };
-    }
-    if (hasBer && fund.ter - fund.ber >= 0.40) {
-      return {
-        text: `${fund.ter.toFixed(2)}%`,
-        title: `SEBI 2026 Total TER: ${fund.ter.toFixed(2)}% (Base BER: ${fund.ber.toFixed(2)}% + trading/statutory levies)`,
+        text: diverged ? `${fund.ber.toFixed(2)}% BER` : `${fund.ber.toFixed(2)}%`,
+        title: `SEBI 2026 Base Expense Ratio (BER): ${fund.ber.toFixed(2)}% | Total TER (incl. brokerage & STT/GST): ${fund.ter.toFixed(2)}%`,
       };
     }
     return { text: `${fund.ter.toFixed(2)}%`, title: `Direct Plan TER: ${fund.ter.toFixed(2)}%` };

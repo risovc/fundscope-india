@@ -540,5 +540,76 @@ check('P1 #15: Tax Harvester supports Real Historical Nifty 500 TRI mode & accou
   assert.ok(tx.taxSaved > 20000, `Expected real historical tax savings, got ${tx.taxSaved}`);
 });
 
+check('Sec 112A 31 Jan 2018 grandfathering applies to 2026 equity exits under BOTH current and historical regimes', () => {
+  const dates = [];
+  const navs = [];
+  for (let y = 2014; y <= 2026; y++) {
+    for (let m = 1; m <= 12; m++) {
+      dates.push(`${y}-${String(m).padStart(2, '0')}-01`);
+      // Doubles by Jan 2018 (100 -> 200), then doubles again by Dec 2026 (200 -> 400)
+      const idx = dates.length - 1;
+      const nav = idx <= 48 ? 100 + (idx / 48) * 100 : 200 + ((idx - 48) / 107) * 200;
+      navs.push(nav);
+    }
+  }
+  const f = { code: 'GF_EQ', taxClass: 'equity', isIndex: false, navs };
+  const sched = Array.from({ length: dates.length }, () => [f]);
+  // Invest Rs 10,00,000 lump sum in 2014-01 (NAV 100 -> 10,000 units), Jan 2018 NAV = 200, final NAV = 400.
+  // True Sec 112A grandfathered gain = 10,000 * (400 - 200) = Rs 20,00,000; tax = (20L - 1.25L) * 12.5% = Rs 2,34,375
+  // Without grandfathering gain would be Rs 30,00,000 -> tax = Rs 3,59,375!
+  const expectedTax = (2000000 - 125000) * 0.125;
+  for (const regime of ['current', 'historical']) {
+    const sim = E.simulatePortfolioPath({
+      dates, startIdx: 0, endIdx: dates.length - 1, schedule: sched,
+      mode: 'lumpsum', amount: 1000000, taxSlabPct: 30, applyTaxes: true, applyExitLoad: false,
+      exitLoadPct: 0, exitLoadMonths: 0, taxRegime: regime,
+    });
+    assert.ok(Math.abs(sim.totalTaxPaid - expectedTax) < 50, `${regime}: expected ~${expectedTax}, got ${sim.totalTaxPaid}`);
+  }
+});
+
+check('Historical Debt bought < Apr 2023 & sold >= 23 Jul 2024 (>24m) taxed at 12.5% flat (not slab rate)', () => {
+  const dates = [];
+  const navs = [];
+  for (let y = 2022; y <= 2025; y++) {
+    for (let m = 1; m <= 12; m++) {
+      dates.push(`${y}-${String(m).padStart(2, '0')}-01`);
+      navs.push(100 + (dates.length - 1) * 1.0);
+    }
+  }
+  const f = { code: 'DEBT_PRE23', taxClass: 'debt', isIndex: false, navs };
+  const sched = Array.from({ length: dates.length }, () => [f]);
+  // Bought 2022-01 (NAV 100), sold 2025-12 (NAV 147, held 47m > 24m, sold post 23 Jul 2024)
+  // Gain on Rs 10L = Rs 4,70,000. Historical Budget 2024 rule: 12.5% = Rs 58,750 (vs 30% slab = Rs 1,41,000)
+  const histSim = E.simulatePortfolioPath({
+    dates, startIdx: 0, endIdx: dates.length - 1, schedule: sched,
+    mode: 'lumpsum', amount: 1000000, taxSlabPct: 30, applyTaxes: true, applyExitLoad: false,
+    exitLoadPct: 0, exitLoadMonths: 0, taxRegime: 'historical',
+  });
+  const curSim = E.simulatePortfolioPath({
+    dates, startIdx: 0, endIdx: dates.length - 1, schedule: sched,
+    mode: 'lumpsum', amount: 1000000, taxSlabPct: 30, applyTaxes: true, applyExitLoad: false,
+    exitLoadPct: 0, exitLoadMonths: 0, taxRegime: 'current',
+  });
+  assert.ok(Math.abs(histSim.totalTaxPaid - 58750) < 50, `Expected 12.5% tax (~58750), got ${histSim.totalTaxPaid}`);
+  assert.ok(Math.abs(curSim.totalTaxPaid - 141000) < 50, `Expected 30% slab tax (~141000), got ${curSim.totalTaxPaid}`);
+});
+
+check('Consistent BER fee measure across ALL categories + realistic Small Cap index cost drag (>=0.70%/yr)', () => {
+  const copy = JSON.parse(JSON.stringify(dataset));
+  const fc = copy.funds.find((f) => f.code === 'FC_ACT_01');
+  fc.ter = 1.10;
+  fc.ber = 0.55;
+  fc.terVerified = true;
+  const fcBench = copy.benchmarks[copy.categories.find((c) => c.id === 'Flexi Cap').benchmarkId];
+  const m = E.computeFundMetrics(fc, fcBench.navs, copy.dates, copy.dates.length - 1);
+  assert.strictEqual(m.feeForRank, 0.55, `Expected Flexi Cap feeForRank to use BER 0.55, got ${m.feeForRank}`);
+
+  const scCat = copy.categories.find((c) => c.id === 'Small Cap');
+  copy.benchmarks[scCat.benchmarkId].source = 'official_nse_tri';
+  const wfSc = E.runWalkForwardBacktest(copy, { categoryId: 'Small Cap', horizonYears: 5, applyTaxes: false });
+  assert.ok(wfSc.config.indexAnnualDragPct >= 0.70, `Expected Small Cap index drag >=0.70%/yr, got ${wfSc.config.indexAnnualDragPct}`);
+});
+
 console.log(`\nSummary: ${passed} passed, ${failed} failed.`);
 process.exit(failed > 0 ? 1 : 0);

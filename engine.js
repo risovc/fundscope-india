@@ -47,12 +47,13 @@
   };
 
   // Realistic annual Direct Index cost drag (cheapest Direct Index TER + median tracking difference)
-  // Applied to raw zero-cost Official NSE TRI series so active-vs-index comparisons are net-of-cost fair
+  // Calibrated to empirical Indian Direct Index shortfalls vs Official NSE TRI:
+  // Large ~0.35%, Flexi ~0.40%, Mid ~0.55%, Small ~0.85% (observed 0.74-1.09%/yr)
   const CATEGORY_INDEX_DRAG_ANNUAL = {
-    'Large Cap': 0.0030,
-    'Flexi Cap': 0.0040,
-    'Mid Cap': 0.0050,
-    'Small Cap': 0.0065,
+    'Large Cap': 0.0035,
+    'Flexi Cap': 0.0042,
+    'Mid Cap': 0.0055,
+    'Small Cap': 0.0085,
     'Hybrid / BAF': 0.0,
     'Short Duration Debt': 0.0,
     'Liquid & Arbitrage': 0.0,
@@ -99,7 +100,7 @@
       };
     }
 
-    // Calibrate realistic annual drag for raw Official NSE TRI from category cheapest verified Direct Index TER + 0.10% TD
+    // Calibrate realistic annual drag for raw Official NSE TRI from category cheapest verified Direct Index TER + empirical tracking diff
     let annualDrag = CATEGORY_INDEX_DRAG_ANNUAL[catId] || 0;
     if (bench.source === 'official_nse_tri') {
       const verifiedIdxTers = (indexFunds || [])
@@ -107,8 +108,8 @@
         .map((f) => f.ter / 100);
       if (verifiedIdxTers.length) {
         const cheapestTer = Math.min(...verifiedIdxTers);
-        const estTd = catId === 'Small Cap' ? 0.0025 : catId === 'Mid Cap' ? 0.0015 : 0.0010;
-        annualDrag = Math.max(0.0020, Math.min(0.0085, cheapestTer + estTd));
+        const estTd = catId === 'Small Cap' ? 0.0040 : catId === 'Mid Cap' ? 0.0020 : 0.0012;
+        annualDrag = Math.max(0.0025, Math.min(0.0110, cheapestTer + estTd));
       }
     }
 
@@ -562,15 +563,12 @@
     const roll3Y = rollingStats(36);
     const roll5Y = rollingStats(60);
 
-    // SEBI 2026 BER vs Total TER handling:
-    // For Arbitrage funds, Total TER includes ~1-2% annualized equity STT & futures brokerage;
-    // rank using BER (Base Expense Ratio) when available so Arbitrage isn't unfairly penalized vs Liquid!
+    // Consistent SEBI 2026 fee measure across ALL categories:
+    // Use Base Expense Ratio (`ber`, core AMC management fee excluding trading/STT noise already net of NAV)
+    // whenever verified BER is available, falling back cleanly to `ter` when BER is unavailable.
     const verifiedFee = fund.terVerified === false ? NaN : fund.ter;
     const berVal = fund.terVerified === false ? NaN : (isNum(fund.ber) && fund.ber > 0 ? fund.ber : NaN);
-    const feeForRank =
-      fund.category === 'Liquid & Arbitrage' && isNum(berVal)
-        ? berVal
-        : verifiedFee;
+    const feeForRank = isNum(berVal) ? berVal : verifiedFee;
 
     // Active-Fee Closet Indexer detection (P1 #16):
     // Catches closet indexers with R² > 0.94 & low tracking error (<3.2%) charging >=0.50% Direct fee
@@ -1038,15 +1036,34 @@
         totalExitLoadPaid += load;
 
         let effectiveGain = gross - load - cost;
-        let isLongTerm = lot.taxClass === 'debt' ? heldMonths >= 36 : heldMonths >= 12;
+        // Note on Debt LTCG holding period: pre-Apr 2023 debt sold >= 23 Jul 2024 uses 24m (Budget 2024); pre-Jul 2024 used 36m
+        const debtLtcgMonths =
+          taxRegime === 'historical' && buyDate < '2023-04-01' && sellDate >= '2024-07-23' ? 24 : 36;
+        let isLongTerm = lot.taxClass === 'debt' ? heldMonths >= debtLtcgMonths : heldMonths >= 12;
         let tax = 0;
 
         if (applyTaxes) {
-          // Historical regime adjustments (grandfathering & CII debt indexation)
           let stcgRate = STCG_RATE_EQUITY;
           let ltcgRate = LTCG_RATE_EQUITY;
           let ltcgExemption = LTCG_EXEMPTION_INR;
-          let debtUseIndexation = false;
+          let debtTaxMode = 'slab'; // 'slab' | 'indexed_20' | 'flat_12_5'
+
+          // Section 112A 31 Jan 2018 Equity LTCG Grandfathering (still current law in FY2025-26!):
+          // Applies to ANY equity lot bought before 1 Feb 2018 and sold as LTCG on/after 1 Apr 2018,
+          // under BOTH 'current' and 'historical' tax regimes.
+          // Note: On our monthly NAV grid, '2018-01-01' stores the month-end closing NAV of Jan 2018 (31 Jan 2018).
+          if (
+            lot.taxClass !== 'debt' &&
+            isLongTerm &&
+            buyDate < '2018-02-01' &&
+            sellDate >= '2018-04-01' &&
+            jan2018Idx >= 0 &&
+            isNum(fundObj.navs[jan2018Idx])
+          ) {
+            const fmvJan18 = fundObj.navs[jan2018Idx];
+            const grandfatheredNav = Math.max(lot.nav, Math.min(fmvJan18, nav));
+            effectiveGain = gross - load - take * grandfatheredNav;
+          }
 
           if (taxRegime === 'historical') {
             if (lot.taxClass !== 'debt') {
@@ -1058,21 +1075,18 @@
                 stcgRate = 0.15;
                 ltcgRate = 0.10;
                 ltcgExemption = LTCG_EXEMPTION_HIST_INR;
-                // 31 Jan 2018 Grandfathering for equity lots purchased before Feb 2018
-                if (isLongTerm && buyDate < '2018-02-01' && jan2018Idx >= 0 && isNum(fundObj.navs[jan2018Idx])) {
-                  const fmvJan18 = fundObj.navs[jan2018Idx];
-                  const grandfatheredNav = Math.max(lot.nav, Math.min(fmvJan18, nav));
-                  effectiveGain = gross - load - take * grandfatheredNav;
-                }
               }
-            } else {
-              // Pre-April 2023 debt purchases held >=36m sold before 23 Jul 2024 received 20% with CII indexation
-              if (buyDate < '2023-04-01' && heldMonths >= 36 && sellDate < '2024-07-23') {
-                debtUseIndexation = true;
+            } else if (buyDate < '2023-04-01') {
+              if (sellDate < '2024-07-23' && heldMonths >= 36) {
+                // Pre-Budget 2024: 20% LTCG with CBDT CII indexation after 36m
+                debtTaxMode = 'indexed_20';
                 const ciiBuy = ciiForFyStart(financialYearStartYear(buyDate));
                 const ciiSell = ciiForFyStart(curFyStart);
                 const indexedCost = cost * (ciiSell / ciiBuy);
                 effectiveGain = gross - load - indexedCost;
+              } else if (sellDate >= '2024-07-23' && heldMonths >= 24) {
+                // Post-Budget 2024 (23 Jul 2024+): pre-Apr 2023 debt held >24m is taxed at 12.5% flat (no indexation)
+                debtTaxMode = 'flat_12_5';
               }
             }
           }
@@ -1115,10 +1129,11 @@
               fyTaxCredit.set(fy, fyRec);
             }
             if (lot.taxClass === 'debt') {
-              if (debtUseIndexation) {
+              if (debtTaxMode === 'indexed_20' || debtTaxMode === 'flat_12_5') {
                 let netGain = consumeLossQueue(ltclQueue, curFyStart, effectiveGain);
                 netGain = consumeLossQueue(stclQueue, curFyStart, netGain);
-                tax = netGain * 0.20;
+                const dRate = debtTaxMode === 'indexed_20' ? 0.20 : LTCG_RATE_EQUITY;
+                tax = netGain * dRate;
                 fyRec.ltcgGainTaxed += netGain;
                 fyRec.ltcgTaxPaid += tax;
               } else {
