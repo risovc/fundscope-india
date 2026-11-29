@@ -1580,6 +1580,8 @@ input[type="range"] {
 }
 
 .sort-th-btn {
+  -webkit-appearance: none;
+  appearance: none;
   display: inline-flex;
   align-items: center;
   gap: 3px;
