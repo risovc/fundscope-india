@@ -1,5 +1,6 @@
 /**
  * FundScope India — Zero-Dependency Crisp SVG Charting Library (window.MFCharts)
+ * Includes interactive Swiss crosshair cursors & live floating tooltips (mouse + touch).
  */
 (function (root) {
   'use strict';
@@ -22,8 +23,31 @@
     return `${sign}₹${abs.toFixed(0)}`;
   }
 
+  function fmtInrExact(val) {
+    if (!Number.isFinite(val)) return '—';
+    return new Intl.NumberFormat('en-IN', {
+      style: 'currency',
+      currency: 'INR',
+      maximumFractionDigits: 0,
+    }).format(val);
+  }
+
+  function positionTooltip(tooltipEl, container, clientX, clientY) {
+    const rect = container.getBoundingClientRect();
+    const relX = clientX - rect.left;
+    const relY = clientY - rect.top;
+    const tipW = tooltipEl.offsetWidth || 210;
+    const tipH = tooltipEl.offsetHeight || 96;
+    const flipLeft = relX > rect.width * 0.56;
+    let left = flipLeft ? relX - tipW - 14 : relX + 14;
+    left = Math.max(8, Math.min(rect.width - tipW - 8, left));
+    let top = Math.max(8, Math.min(rect.height - tipH - 36, relY - tipH * 0.45));
+    tooltipEl.style.left = `${left.toFixed(0)}px`;
+    tooltipEl.style.top = `${top.toFixed(0)}px`;
+  }
+
   /**
-   * Multi-series line chart for equity / wealth curves.
+   * Multi-series line chart for equity / wealth / rolling-return curves with interactive crosshair.
    * series: [{ label, color, dashed?, points: [{ date, value }] }]
    * marker?: { date, label }
    */
@@ -43,7 +67,6 @@
 
     let minY = Infinity;
     let maxY = -Infinity;
-    const maxLen = Math.max(...validSeries.map((s) => s.points.length));
     for (const s of validSeries) {
       for (const pt of s.points) {
         if (Number.isFinite(pt.value)) {
@@ -59,7 +82,8 @@
     }
     const yPad = (maxY - minY) * 0.08;
     const isPct = opts.format === 'pct';
-    const fmtVal = isPct ? (v) => `${(v * 100).toFixed(1)}%` : fmtInrShort;
+    const fmtAxis = isPct ? (v) => `${(v * 100).toFixed(1)}%` : fmtInrShort;
+    const fmtTip = isPct ? (v) => `${v >= 0 ? '+' : ''}${(v * 100).toFixed(2)}%` : fmtInrExact;
     minY = isPct ? minY - yPad : Math.max(0, minY - yPad);
     maxY = maxY + yPad;
 
@@ -73,7 +97,7 @@
       const val = minY + (k / yTicks) * (maxY - minY);
       const y = yOf(val);
       gridSvg += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-dasharray="3,3" />`;
-      gridSvg += `<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="10.5" font-family="var(--font-mono)">${esc(fmtVal(val))}</text>`;
+      gridSvg += `<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="10.5" font-family="var(--font-mono)">${esc(fmtAxis(val))}</text>`;
     }
 
     // X-axis date ticks (use first series dates)
@@ -102,7 +126,8 @@
 
     // Lines
     let pathsSvg = '';
-    for (const s of validSeries) {
+    let focusDotsSvg = '';
+    validSeries.forEach((s, si) => {
       const pts = s.points;
       const d = pts
         .map((pt, i) => `${i === 0 ? 'M' : 'L'}${xOf(i, pts.length).toFixed(1)},${yOf(pt.value).toFixed(1)}`)
@@ -112,12 +137,13 @@
       pathsSvg += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${sw}" ${dash} stroke-linejoin="round" stroke-linecap="round" />`;
       const last = pts[pts.length - 1];
       pathsSvg += `<circle cx="${xOf(pts.length - 1, pts.length).toFixed(1)}" cy="${yOf(last.value).toFixed(1)}" r="3.5" fill="${s.color}" />`;
-    }
+      focusDotsSvg += `<circle class="chart-focus-dot" data-si="${si}" cx="0" cy="0" r="4.8" fill="${s.color}" stroke="var(--bg-surface)" stroke-width="2" style="display:none" />`;
+    });
 
     const legendHtml = validSeries
       .map((s) => {
         const last = s.points[s.points.length - 1];
-        return `<span class="legend-item"><span class="legend-dot" style="background:${s.color}"></span><strong>${esc(s.label)}</strong> <span class="mono">(${esc(fmtVal(last.value))})</span></span>`;
+        return `<span class="legend-item"><span class="legend-dot" style="background:${s.color}"></span><strong>${esc(s.label)}</strong> <span class="mono">(${esc(fmtAxis(last.value))})</span></span>`;
       })
       .join('');
 
@@ -126,9 +152,82 @@
         ${gridSvg}
         ${markerSvg}
         ${pathsSvg}
+        <line class="chart-crosshair" x1="0" y1="${pad.top}" x2="0" y2="${H - pad.bottom}" stroke="var(--border-strong)" stroke-width="1.2" stroke-dasharray="3,3" style="display:none" />
+        ${focusDotsSvg}
+        <rect class="chart-hit" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}" fill="transparent" />
       </svg>
+      <div class="chart-tooltip hidden" role="status" aria-live="polite"></div>
       <div class="chart-legend">${legendHtml}</div>
     `;
+
+    // Wire interactive crosshair + live tooltip
+    const svgEl = container.querySelector('svg');
+    const hitEl = container.querySelector('.chart-hit');
+    const crossEl = container.querySelector('.chart-crosshair');
+    const dots = Array.from(container.querySelectorAll('.chart-focus-dot'));
+    const tipEl = container.querySelector('.chart-tooltip');
+
+    function showAtIndex(idx, clientX, clientY) {
+      const clamped = Math.max(0, Math.min(refPts.length - 1, idx));
+      const x = xOf(clamped, refPts.length);
+      crossEl.setAttribute('x1', x.toFixed(1));
+      crossEl.setAttribute('x2', x.toFixed(1));
+      crossEl.style.display = '';
+
+      const dt = refPts[clamped].date.slice(0, 7);
+      const rows = [];
+      const valsAtIdx = [];
+      validSeries.forEach((s, si) => {
+        const sIdx = Math.min(s.points.length - 1, Math.round((clamped / Math.max(1, refPts.length - 1)) * (s.points.length - 1)));
+        const pt = s.points[sIdx];
+        const dot = dots[si];
+        if (pt && Number.isFinite(pt.value)) {
+          const sx = xOf(sIdx, s.points.length);
+          const sy = yOf(pt.value);
+          dot.setAttribute('cx', sx.toFixed(1));
+          dot.setAttribute('cy', sy.toFixed(1));
+          dot.style.display = '';
+          valsAtIdx.push(pt.value);
+          rows.push(
+            `<div class="ct-row"><span class="ct-lbl"><span class="legend-dot" style="background:${s.color}"></span>${esc(s.label)}</span><strong class="mono">${esc(fmtTip(pt.value))}</strong></div>`
+          );
+        } else if (dot) {
+          dot.style.display = 'none';
+        }
+      });
+
+      let diffHtml = '';
+      if (validSeries.length === 2 && valsAtIdx.length === 2) {
+        const diff = valsAtIdx[0] - valsAtIdx[1];
+        const diffStr = isPct ? `${diff >= 0 ? '+' : ''}${(diff * 100).toFixed(2)}%` : `${diff >= 0 ? '+' : ''}${fmtInrExact(diff)}`;
+        diffHtml = `<div class="ct-diff"><span>Spread</span><strong class="mono ${diff >= 0 ? 'val-pos' : 'val-neg'}">${esc(diffStr)}</strong></div>`;
+      }
+
+      tipEl.innerHTML = `<div class="ct-head">${esc(dt)}</div>${rows.join('')}${diffHtml}`;
+      tipEl.classList.remove('hidden');
+      if (Number.isFinite(clientX) && Number.isFinite(clientY)) {
+        positionTooltip(tipEl, container, clientX, clientY);
+      }
+    }
+
+    function hideCrosshair() {
+      crossEl.style.display = 'none';
+      dots.forEach((d) => { d.style.display = 'none'; });
+      tipEl.classList.add('hidden');
+    }
+
+    function handleMove(ev) {
+      const rect = svgEl.getBoundingClientRect();
+      if (!rect.width) return;
+      const svgX = ((ev.clientX - rect.left) / rect.width) * W;
+      const ratio = Math.max(0, Math.min(1, (svgX - pad.left) / plotW));
+      const idx = Math.round(ratio * (refPts.length - 1));
+      showAtIndex(idx, ev.clientX, ev.clientY);
+    }
+
+    hitEl.addEventListener('pointermove', handleMove);
+    hitEl.addEventListener('pointerdown', handleMove);
+    hitEl.addEventListener('pointerleave', hideCrosshair);
   }
 
   /**
@@ -191,6 +290,7 @@
 
   /**
    * Scatter Plot: Downside Capture (X, lower is better) vs Rolling 3Y Median Return (Y, higher is better)
+   * with instant interactive floating Swiss tooltip on hover.
    */
   function renderScatterChart(container, rows) {
     const pts = rows.filter(
@@ -213,24 +313,30 @@
 
     const xs = pts.map((p) => p.metrics.downsideCapture);
     const ys = pts.map((p) => p.metrics.roll3Y.median * 100);
-    const minX = Math.min(60, Math.min(...xs) - 8);
-    const maxX = Math.max(115, Math.max(...xs) + 8);
+    const minX = Math.max(-20, Math.min(60, Math.min(...xs) - 8));
+    const maxX = Math.min(180, Math.max(115, Math.max(...xs) + 8));
     const minY = Math.min(...ys) - 2;
     const maxY = Math.max(...ys) + 2;
 
-    const xOf = (v) => pad.left + ((v - minX) / (maxX - minX || 1)) * plotW;
+    const xOf = (v) => pad.left + ((Math.max(minX, Math.min(maxX, v)) - minX) / (maxX - minX || 1)) * plotW;
     const yOf = (v) => pad.top + plotH - ((v - minY) / (maxY - minY || 1)) * plotH;
 
-    // 100% Downside Capture vertical reference line
     const x100 = xOf(100);
     let svg = `
       <rect x="${pad.left}" y="${pad.top}" width="${Math.max(0, x100 - pad.left).toFixed(1)}" height="${(plotH * 0.5).toFixed(1)}" fill="var(--green-soft)" opacity="0.45" />
       <text x="${pad.left + 8}" y="${pad.top + 15}" fill="var(--green)" font-size="10.5" font-weight="650">Sweet Spot: Lower Crash Loss + Higher Rolling Return</text>
       <line x1="${x100.toFixed(1)}" y1="${pad.top}" x2="${x100.toFixed(1)}" y2="${H - pad.bottom}" stroke="var(--border-strong)" stroke-dasharray="4,3" />
-      <text x="${(x100 + 4).toFixed(1)}" y="${H - pad.bottom - 5}" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">100% Benchmark Downside</text>
+      <text x="${(x100 + 4).toFixed(1)}" y="${H - pad.bottom - 5}" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">100% Index</text>
     `;
 
-    // Horizontal gridlines
+    // Vertical gridlines & X-axis numeric tick labels
+    for (let k = 0; k <= 5; k++) {
+      const val = minX + (k / 5) * (maxX - minX);
+      const x = xOf(val);
+      svg += `<line x1="${x.toFixed(1)}" y1="${pad.top}" x2="${x.toFixed(1)}" y2="${H - pad.bottom}" stroke="var(--border)" stroke-dasharray="2,3" opacity="0.65" />`;
+      svg += `<text x="${x.toFixed(1)}" y="${(H - pad.bottom + 14).toFixed(1)}" text-anchor="${k === 5 ? 'end' : k === 0 ? 'start' : 'middle'}" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">${Math.round(val)}%</text>`;
+    }
+
     for (let k = 0; k <= 4; k++) {
       const val = minY + (k / 4) * (maxY - minY);
       const y = yOf(val);
@@ -238,12 +344,15 @@
       svg += `<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="10.5" font-family="var(--font-mono)">${val.toFixed(1)}%</text>`;
     }
 
-    // Axis titles
-    svg += `<text x="${(pad.left + plotW / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="var(--text-muted)" font-size="11">Downside Capture Ratio % (Lower = Better Crash Protection)</text>`;
+    svg += `<text x="${(pad.left + plotW / 2).toFixed(1)}" y="${H - 4}" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">Downside Capture Ratio % (Lower = Better Crash Protection · Hover any dot for details)</text>`;
     svg += `<text x="14" y="${(pad.top + plotH / 2).toFixed(1)}" text-anchor="middle" transform="rotate(-90 14 ${(pad.top + plotH / 2).toFixed(1)})" fill="var(--text-muted)" font-size="11">Median Rolling 3Y CAGR</text>`;
 
-    // Points — when a category has >14 schemes, label only Index + top 5 ranked dots to prevent text clutter (all dots retain hover tooltips)
+    // Smart label collision avoidance: prioritize Index + top-ranked funds, skip colliding labels (all dots remain hoverable!)
     const dense = pts.length > 14;
+    const placedBoxes = [];
+    const collides = (bx, by, bw, bh) =>
+      placedBoxes.some((b) => bx < b.x + b.w + 4 && bx + bw + 4 > b.x && by < b.y + b.h + 2 && by + bh + 2 > b.y);
+
     pts.forEach((p, idx) => {
       const cx = xOf(p.metrics.downsideCapture);
       const cy = yOf(p.metrics.roll3Y.median * 100);
@@ -256,13 +365,18 @@
       const flipLeft = cx > W - 165;
       const lblX = flipLeft ? cx - 9 : cx + 9;
       const anchor = flipLeft ? 'end' : 'start';
-      const showLabel = !dense || p.fund.isIndex || idx < 5;
+      const estW = Math.min(130, shortName.length * 5.8);
+      const boxX = flipLeft ? lblX - estW : lblX;
+      const boxY = cy - 7;
+      let showLabel = !dense || p.fund.isIndex || idx < 6;
+      if (showLabel && collides(boxX, boxY, estW, 13)) {
+        showLabel = false;
+      }
+      if (showLabel) placedBoxes.push({ x: boxX, y: boxY, w: estW, h: 13 });
       svg += `
         <g>
-          <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${p.fund.isIndex ? 6.5 : 5}" fill="${fill}" stroke="var(--bg-surface)" stroke-width="1.4">
-            <title>${esc(p.fund.name)} | Downside Capture: ${p.metrics.downsideCapture.toFixed(0)}% | Median 3Y: ${(p.metrics.roll3Y.median * 100).toFixed(1)}% | TER: ${p.fund.terVerified === false ? 'Unverified' : p.fund.ter + '%'}</title>
-          </circle>
-          ${showLabel ? `<text x="${lblX.toFixed(1)}" y="${(cy + 3.5).toFixed(1)}" text-anchor="${anchor}" fill="var(--text-secondary)" font-size="10">${esc(shortName)}</text>` : ''}
+          <circle class="scatter-dot" data-pt="${idx}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${p.fund.isIndex ? 6.5 : 5.2}" fill="${fill}" stroke="var(--bg-surface)" stroke-width="1.4" style="cursor:pointer" />
+          ${showLabel ? `<text x="${lblX.toFixed(1)}" y="${(cy + 3.5).toFixed(1)}" text-anchor="${anchor}" fill="var(--text-secondary)" font-size="10" style="pointer-events:none">${esc(shortName)}</text>` : ''}
         </g>
       `;
     });
@@ -271,6 +385,7 @@
       <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Downside capture vs rolling 3Y return scatter plot">
         ${svg}
       </svg>
+      <div class="chart-tooltip hidden" role="status" aria-live="polite"></div>
       <div class="chart-legend">
         <span class="legend-item"><span class="legend-dot" style="background:var(--green)"></span>Direct Index Fund</span>
         <span class="legend-item"><span class="legend-dot" style="background:var(--accent)"></span>Active Scheme</span>
@@ -278,11 +393,34 @@
         <span class="legend-item"><span class="legend-dot" style="background:var(--red)"></span>Merged / Wound Up</span>
       </div>
     `;
+
+    const tipEl = container.querySelector('.chart-tooltip');
+    container.querySelectorAll('.scatter-dot').forEach((dot) => {
+      const p = pts[parseInt(dot.dataset.pt, 10)];
+      if (!p) return;
+      const show = (ev) => {
+        const feeStr = p.fund.terVerified === false ? 'Unverified' : `${p.fund.ter.toFixed(2)}%`;
+        const beatStr = p.metrics.roll3Y && Number.isFinite(p.metrics.roll3Y.beatRatePct) ? `${p.metrics.roll3Y.beatRatePct.toFixed(0)}%` : '—';
+        tipEl.innerHTML = `
+          <div class="ct-head">${esc(p.fund.name)}</div>
+          <div class="ct-row"><span>Rolling 3Y Median</span><strong class="mono val-pos">${(p.metrics.roll3Y.median * 100).toFixed(1)}%</strong></div>
+          <div class="ct-row"><span>Downside Capture</span><strong class="mono">${p.metrics.downsideCapture.toFixed(0)}%</strong></div>
+          <div class="ct-row"><span>Roll 3Y Beat Rate</span><strong class="mono">${beatStr}</strong></div>
+          <div class="ct-row"><span>Direct TER</span><strong class="mono">${esc(feeStr)}</strong></div>
+        `;
+        tipEl.classList.remove('hidden');
+        positionTooltip(tipEl, container, ev.clientX, ev.clientY);
+      };
+      dot.addEventListener('pointerenter', show);
+      dot.addEventListener('pointermove', show);
+      dot.addEventListener('pointerleave', () => tipEl.classList.add('hidden'));
+    });
   }
 
   /**
    * Growth range chart: amount put in (dashed), typical outcome (line) and the
-   * band between the 10th and 90th percentile of historical outcomes, by month.
+   * band between the 10th and 90th percentile of historical outcomes, by month,
+   * with interactive crosshair & exact monthly breakdown tooltip.
    * path: [{ month, invested, p10, median, p90 }]
    */
   function renderFanChart(container, path) {
@@ -324,17 +462,83 @@
 
     const last = path[path.length - 1];
     container.innerHTML = `
-      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Range of historical outcomes over time">${svg}</svg>
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Range of historical outcomes over time">
+        ${svg}
+        <line class="chart-crosshair" x1="0" y1="${pad.top}" x2="0" y2="${H - pad.bottom}" stroke="var(--border-strong)" stroke-width="1.2" stroke-dasharray="3,3" style="display:none" />
+        <circle class="fan-dot-p90" cx="0" cy="0" r="3.8" fill="var(--green)" stroke="var(--bg-surface)" stroke-width="1.5" style="display:none" />
+        <circle class="fan-dot-med" cx="0" cy="0" r="4.8" fill="var(--accent)" stroke="var(--bg-surface)" stroke-width="2" style="display:none" />
+        <circle class="fan-dot-p10" cx="0" cy="0" r="3.8" fill="var(--amber)" stroke="var(--bg-surface)" stroke-width="1.5" style="display:none" />
+        <circle class="fan-dot-inv" cx="0" cy="0" r="3.6" fill="var(--text-muted)" stroke="var(--bg-surface)" stroke-width="1.5" style="display:none" />
+        <rect class="chart-hit" x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}" fill="transparent" />
+      </svg>
+      <div class="chart-tooltip hidden" role="status" aria-live="polite"></div>
       <div class="chart-legend">
         <span class="legend-item"><span class="legend-dot" style="background:var(--accent)"></span><strong>Typical period</strong> <span class="mono">(${esc(money(last.median))})</span></span>
         <span class="legend-item"><span class="legend-dot" style="background:var(--accent);opacity:0.3"></span>8 in 10 periods ended between <span class="mono">${esc(money(last.p10))} and ${esc(money(last.p90))}</span></span>
         <span class="legend-item"><span class="legend-dot" style="background:var(--text-muted)"></span>Amount put in <span class="mono">(${esc(money(last.invested))})</span></span>
       </div>
     `;
+
+    const svgEl = container.querySelector('svg');
+    const hitEl = container.querySelector('.chart-hit');
+    const crossEl = container.querySelector('.chart-crosshair');
+    const dP90 = container.querySelector('.fan-dot-p90');
+    const dMed = container.querySelector('.fan-dot-med');
+    const dP10 = container.querySelector('.fan-dot-p10');
+    const dInv = container.querySelector('.fan-dot-inv');
+    const tipEl = container.querySelector('.chart-tooltip');
+
+    function handleMove(ev) {
+      const rect = svgEl.getBoundingClientRect();
+      if (!rect.width) return;
+      const svgX = ((ev.clientX - rect.left) / rect.width) * W;
+      const ratio = Math.max(0, Math.min(1, (svgX - pad.left) / plotW));
+      const idx = Math.round(ratio * (path.length - 1));
+      const pt = path[idx];
+      const x = xOf(pt.month);
+
+      crossEl.setAttribute('x1', x.toFixed(1));
+      crossEl.setAttribute('x2', x.toFixed(1));
+      crossEl.style.display = '';
+      [
+        [dP90, pt.p90],
+        [dMed, pt.median],
+        [dP10, pt.p10],
+        [dInv, pt.invested],
+      ].forEach(([el, v]) => {
+        el.setAttribute('cx', x.toFixed(1));
+        el.setAttribute('cy', yOf(v).toFixed(1));
+        el.style.display = '';
+      });
+
+      const yr = Math.floor(pt.month / 12);
+      const mo = pt.month % 12;
+      const timeLbl = pt.month === 0 ? 'Start (Month 0)' : yr === 0 ? `Month ${mo}` : mo === 0 ? `Year ${yr}` : `Year ${yr} · Month ${mo}`;
+      tipEl.innerHTML = `
+        <div class="ct-head">${esc(timeLbl)}</div>
+        <div class="ct-row"><span class="ct-lbl"><span class="legend-dot" style="background:var(--green)"></span>Strong (90th %ile)</span><strong class="mono">${esc(fmtInrExact(pt.p90))}</strong></div>
+        <div class="ct-row"><span class="ct-lbl"><span class="legend-dot" style="background:var(--accent)"></span>Typical (Median)</span><strong class="mono">${esc(fmtInrExact(pt.median))}</strong></div>
+        <div class="ct-row"><span class="ct-lbl"><span class="legend-dot" style="background:var(--amber)"></span>Unlucky (10th %ile)</span><strong class="mono">${esc(fmtInrExact(pt.p10))}</strong></div>
+        <div class="ct-diff"><span>Amount Put In</span><strong class="mono">${esc(fmtInrExact(pt.invested))}</strong></div>
+      `;
+      tipEl.classList.remove('hidden');
+      positionTooltip(tipEl, container, ev.clientX, ev.clientY);
+    }
+
+    function hide() {
+      crossEl.style.display = 'none';
+      [dP90, dMed, dP10, dInv].forEach((el) => { el.style.display = 'none'; });
+      tipEl.classList.add('hidden');
+    }
+
+    hitEl.addEventListener('pointermove', handleMove);
+    hitEl.addEventListener('pointerdown', handleMove);
+    hitEl.addEventListener('pointerleave', hide);
   }
 
   root.MFCharts = {
     fmtInrShort,
+    fmtInrExact,
     renderFanChart,
     renderLineChart,
     renderSignalIcChart,

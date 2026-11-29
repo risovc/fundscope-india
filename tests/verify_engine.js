@@ -412,5 +412,39 @@ check('Tier 1 India ₹1.25L/FY LTCG Tax Harvester: legally saves significant LT
   assert.strictEqual(tx.yearlyLedger.length, 9);
 });
 
+check('Backtracker index baseline never flat-lines at 0 when category index fund launched after entryDate', () => {
+  const copy = JSON.parse(JSON.stringify(dataset));
+  // Simulate a newly-launched 2024 Flexi Cap Direct Index fund (null NAVs before 2024)
+  for (const f of copy.funds) {
+    if (f.category === 'Flexi Cap' && f.isIndex) {
+      f.navs = f.navs.map((v, i) => (copy.dates[i] < '2024-10-01' ? null : v));
+    }
+  }
+  const bt = E.backtrackFund(copy, {
+    fundCode: 'FC_ACT_01',
+    entryDate: '2020-01-01',
+    mode: 'sip',
+    amount: 15000,
+  });
+  // Direct index curve must start compounding immediately at entryDate (never flat at 0)
+  assert.ok(bt.idxSim.equityCurve[0].value > 10000, `Expected >10k on month 0, got ${bt.idxSim.equityCurve[0].value}`);
+  assert.ok(bt.idxSim.equityCurve[12].value > 150000, `Expected >1.5L after 12m SIP, got ${bt.idxSim.equityCurve[12].value}`);
+});
+
+check('Liquid & Arbitrage outlier guard: 100x face-value consolidation spike cannot produce 417% CAGR', () => {
+  const copy = JSON.parse(JSON.stringify(dataset));
+  const liqCat = copy.categories.find((c) => c.id === 'Liquid & Arbitrage');
+  const liqBench = copy.benchmarks[liqCat.benchmarkId];
+  // Inject a 100x face-value consolidation jump at month 60
+  for (let i = 60; i < liqBench.navs.length; i++) {
+    liqBench.navs[i] *= 100;
+  }
+  const hz = E.analyzeHorizon(copy, 0.5, 30, 'low');
+  const liqRow = hz.find((r) => r.category === 'Liquid & Arbitrage');
+  assert.ok(liqRow.medianReturn < 0.10, `Expected <10% 6M return after scrub, got ${liqRow.medianReturn}`);
+  const rec = E.recommendForGoal(copy, { horizonYears: 0.5, mode: 'sip', amount: 15000, riskComfort: 'low', taxSlabPct: 30 });
+  assert.ok(rec.projection.optimistic.xirrNet < 0.15, `Expected sane <15% post-tax XIRR, got ${rec.projection.optimistic.xirrNet}`);
+});
+
 console.log(`\nSummary: ${passed} passed, ${failed} failed.`);
 process.exit(failed > 0 ? 1 : 0);

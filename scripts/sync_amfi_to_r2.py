@@ -23,8 +23,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import csv
 import hashlib
 import hmac
+import io
 import json
 import os
+import re
+import statistics
 import sys
 import time
 import urllib.error
@@ -42,6 +45,7 @@ AMFI_NAVALL_URLS = (
 )
 MFAPI_BASE_URL = "https://api.mfapi.in/mf"
 KUVERA_MIRROR_URL = "https://mf.captnemo.in/kuvera"
+AMFI_TER_CSV_URL = "https://raw.githubusercontent.com/captn3m0/india-mutual-fund-ter-tracker/main/data.csv"
 
 # Established Indian AMCs prioritized in fast `curated` mode (exact matching against official AMFI AMC headers)
 PRIORITY_AMC_KEYWORDS = (
@@ -180,6 +184,10 @@ def parse_navall_text(raw_text: str) -> dict[str, dict]:
             dt_str = parts[5]
 
         isin_growth = parts[idx_isin] if idx_isin < len(parts) else ""
+        if (not isin_growth or isin_growth == "-" or len(isin_growth) < 10) and len(parts) > 2:
+            alt_isin = parts[2].strip()
+            if len(alt_isin) >= 10 and alt_isin != "-":
+                isin_growth = alt_isin
         name = parts[idx_name] if idx_name < len(parts) else parts[3]
 
         # Strictly Direct Plan + Growth only (checking dedicated Plan/Option columns AND scheme name)
@@ -687,20 +695,134 @@ def load_official_tri_monthly(bid: str) -> dict[str, float]:
     return {ym: v[1] for ym, v in monthly.items()}
 
 
+def normalize_scheme_key(name: str) -> str:
+    """Normalize AMFI scheme name to a clean core stem for matching official TER disclosures."""
+    s = name.lower()
+    s = re.sub(r"\b(direct|regular|plan|growth|option|idcw|dividend|payout|reinvestment|formerly known as.*)\b", " ", s)
+    s = re.sub(r"[^a-z0-9]+", " ", s).strip()
+    return s
+
+
+def parse_bulk_amfi_ter_csv(csv_text: str) -> dict[str, float]:
+    """
+    Parse bulk AMFI daily TER CSV (e.g. captn3m0/india-mutual-fund-ter-tracker data.csv)
+    into { normalized_scheme_key: direct_total_ter_pct }.
+    """
+    out: dict[str, float] = {}
+    reader = csv.reader(io.StringIO(csv_text))
+    header = None
+    idx_name = -1
+    idx_dir_ter = -1
+    for row in reader:
+        if not row or all(not c.strip() for c in row):
+            continue
+        cells = [c.strip() for c in row]
+        if header is None:
+            lower = [c.lower() for c in cells]
+            for i, col in enumerate(lower):
+                if "scheme name" in col or col == "scheme":
+                    idx_name = i
+                elif "direct" in col and ("total ter" in col or "ter" in col) and "base" not in col and "gst" not in col and "b-30" not in col and "b30" not in col:
+                    idx_dir_ter = i
+            if idx_name >= 0 and idx_dir_ter >= 0:
+                header = cells
+            continue
+        if idx_name >= len(cells) or idx_dir_ter >= len(cells):
+            continue
+        key = normalize_scheme_key(cells[idx_name])
+        if not key:
+            continue
+        try:
+            ter = round(float(cells[idx_dir_ter].replace("%", "").strip()), 2)
+        except ValueError:
+            continue
+        if 0.01 <= ter <= 3.5:
+            out[key] = ter
+    return out
+
+
+def fetch_bulk_amfi_ter_map() -> dict[str, float]:
+    try:
+        txt = http_get_text(AMFI_TER_CSV_URL, retries=2, timeout=25)
+        mapping = parse_bulk_amfi_ter_csv(txt)
+        print(f"[TER] Loaded {len(mapping):,} official AMFI Direct TER entries from daily tracker CSV.", flush=True)
+        return mapping
+    except Exception as exc:
+        print(f"[TER] Bulk AMFI TER CSV unavailable ({exc}); will rely on Kuvera ISIN lookup.", flush=True)
+        return {}
+
+
+def scrub_monthly_navs(monthly_navs: dict[str, float], category: str) -> dict[str, float]:
+    """
+    Detect and scrub impossible single-month NAV spikes (e.g. ₹10 -> ₹1,000 face-value
+    consolidations or corrupted mfapi.in ticks) before saving or computing benchmarks.
+    """
+    if len(monthly_navs) < 3:
+        return monthly_navs
+    is_liquid = category == "Liquid & Arbitrage"
+    is_debt = category == "Short Duration Debt"
+    max_up = 0.25 if (is_liquid or is_debt) else 1.20
+    max_dn = -0.20 if (is_liquid or is_debt) else -0.60
+
+    yms = sorted(monthly_navs.keys())
+    clean: dict[str, float] = {}
+    # Walk backwards from the latest authoritative AMFI NAV so recent NAVs are untouched;
+    # rescale earlier segments if a permanent 10x/100x face-value consolidation happened,
+    # or drop isolated single-month bad spikes.
+    vals = [monthly_navs[ym] for ym in yms]
+    scale = 1.0
+    adjusted = [0.0] * len(vals)
+    adjusted[-1] = vals[-1]
+    for i in range(len(vals) - 2, -1, -1):
+        v_cur = vals[i] * scale
+        v_next = adjusted[i + 1]
+        if v_cur <= 0:
+            adjusted[i] = v_next
+            continue
+        r = v_next / v_cur - 1.0
+        if r > max_up or r < max_dn:
+            # Check if this is a permanent face-value step (e.g. ~10x or ~100x jump) vs 1-month glitch
+            ratio = v_next / v_cur
+            if ratio > 5.0 or ratio < 0.2:
+                scale *= ratio
+                adjusted[i] = round(vals[i] * scale, 4)
+            else:
+                # Isolated corrupted monthly tick -> bridge smoothly from next month
+                adjusted[i] = v_next
+        else:
+            adjusted[i] = round(v_cur, 4)
+
+    for ym, v in zip(yms, adjusted):
+        if v > 0:
+            clean[ym] = round(v, 4)
+    return clean
+
+
 def build_benchmark_series(bid: str, cat: dict, funds: list[dict], dates: list[str], template: dict) -> dict:
     """
     Build monthly benchmark NAVs on `dates`.
     Priority 1: Official NSE TRI CSV from `data/benchmarks/{bid}.csv`, auto-extending any
                 trailing months after the CSV end date using live Direct Index fund returns.
-    Priority 2: Live AMFI Direct Index proxy (or category average where no index exists).
+    Priority 2: Live AMFI Direct Index proxy (or median category return where no index exists),
+                with strict median aggregation + return clamping to prevent outlier spikes.
     """
     cat_funds = [f for f in funds if f["category"] == cat["id"]]
     idx_funds = [f for f in cat_funds if f["isIndex"]]
+    cat_id = cat["id"]
+    max_mo = 0.035 if cat_id == "Liquid & Arbitrage" else (0.06 if cat_id == "Short Duration Debt" else 0.25)
 
     def proxy_return(i: int) -> float:
         src = idx_funds if any(f["navs"][i] and f["navs"][i - 1] for f in idx_funds) else cat_funds
-        rets = [f["navs"][i] / f["navs"][i - 1] - 1.0 for f in src if f["navs"][i] and f["navs"][i - 1]]
-        return sum(rets) / len(rets) if rets else 0.0
+        rets = [
+            f["navs"][i] / f["navs"][i - 1] - 1.0
+            for f in src
+            if f["navs"][i] and f["navs"][i - 1] and f["navs"][i - 1] > 0
+        ]
+        # Filter obviously corrupted single-fund ticks before taking the robust median
+        sane = [r for r in rets if -max_mo <= r <= max_mo]
+        if not sane:
+            return 0.0
+        return float(statistics.median(sane))
 
     official_tri = load_official_tri_monthly(bid)
     if len(official_tri) >= 12:
@@ -804,6 +926,7 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
     today_iso = str(today)
     end_ym = f"{today.year:04d}-{today.month:02d}"
     dates = build_monthly_grid("2013-01", end_ym)
+    bulk_ter_map = fetch_bulk_amfi_ter_map() if enrich_kuvera else {}
 
     def process_one(code: str) -> tuple[str, dict, bool]:
         info = live_map[code]
@@ -823,23 +946,39 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
 
         ym_latest = info["latestDate"][:7]
         monthly_navs[ym_latest] = round(info["latestNav"], 4)
+        monthly_navs = scrub_monthly_navs(monthly_navs, info["category"])
 
         ter = rec.get("ter", 0.20 if info["isIndex"] else 0.75)
         aum_cr = rec.get("aumCr", 0)
-        # False until a fee is actually read from scheme metadata; the web app then
-        # shows the fee as unverified and keeps it out of ranking.
+        manager = rec.get("manager", "")
         ter_verified = bool(rec.get("terVerified", False))
         last_enriched = rec.get("lastEnriched", "")
-        if enrich_kuvera and info["isin"] and (not last_enriched or last_enriched[:7] != end_ym):
+
+        # 1. Official bulk AMFI TER match (fast, zero rate-limit)
+        norm_key = normalize_scheme_key(info["name"])
+        if norm_key in bulk_ter_map:
+            ter = bulk_ter_map[norm_key]
+            ter_verified = True
+
+        # 2. Kuvera ISIN enrichment for AUM, Fund Manager, and TER fallback
+        need_kuvera = (not ter_verified) or (aum_cr <= 0) or (not last_enriched) or (last_enriched[:7] != end_ym)
+        if enrich_kuvera and info["isin"] and need_kuvera:
             try:
                 k_raw = json.loads(http_get_text(f"{KUVERA_MIRROR_URL}/{info['isin']}", retries=2, timeout=12))
                 k_meta = parse_kuvera_meta(k_raw)
-                if "ter" in k_meta:
+                got_any = False
+                if "ter" in k_meta and not ter_verified:
                     ter = k_meta["ter"]
                     ter_verified = True
-                if "aumCr" in k_meta:
+                    got_any = True
+                if "aumCr" in k_meta and k_meta["aumCr"] > 0:
                     aum_cr = k_meta["aumCr"]
-                last_enriched = today_iso
+                    got_any = True
+                if "manager" in k_meta:
+                    manager = k_meta["manager"]
+                    got_any = True
+                if got_any:
+                    last_enriched = today_iso
             except Exception:
                 pass
 
@@ -848,6 +987,7 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
             "ter": ter,
             "terVerified": ter_verified,
             "aumCr": aum_cr,
+            "manager": manager,
             "lastEnriched": last_enriched,
             "lastSeenInAmfi": today_iso,
             "status": "active",
@@ -919,6 +1059,7 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
             "ter": float(rec.get("ter", 0.75)),
             "terVerified": bool(rec.get("terVerified", False)),
             "aumCr": float(rec.get("aumCr", 0)),
+            "manager": rec.get("manager", ""),
             "managerTenureYrs": None,
             "style": rec.get("style", rec["category"]),
             "taxClass": rec.get("taxClass", "equity"),

@@ -495,6 +495,95 @@ async function run() {
       await cdp.screenshot('v5_ltcg_tax_harvester.png');
     });
 
+    await check('Interactive crosshair cursor & live tooltip work across Line, Fan & Scatter charts', async () => {
+      await cdp.setViewport(1440, 1080);
+      const info = await cdp.evalJs(`
+        // 1. Test Backtracker Wealth Line Chart hover crosshair + tooltip
+        window.FundScopeApp.switchTab('tab-backtrack');
+        const hit = document.querySelector('#btWealthChart .chart-hit');
+        const rect = hit.getBoundingClientRect();
+        hit.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: rect.left + rect.width * 0.65, clientY: rect.top + rect.height * 0.45 }));
+        const lineTipVisible = !document.querySelector('#btWealthChart .chart-tooltip').classList.contains('hidden');
+        const lineTipText = document.querySelector('#btWealthChart .chart-tooltip').innerText;
+        const crossVisible = document.querySelector('#btWealthChart .chart-crosshair').style.display !== 'none';
+        document.getElementById('btWealthChart').closest('.card').scrollIntoView({ block: 'center' });
+
+        // 2. Test Tab 1 Fan Chart hover crosshair + tooltip
+        const fanCheck = (() => {
+          window.FundScopeApp.switchTab('tab-guide');
+          const fh = document.querySelector('#gdGrowthChart .chart-hit');
+          const fr = fh.getBoundingClientRect();
+          fh.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: fr.left + fr.width * 0.5, clientY: fr.top + fr.height * 0.5 }));
+          const vis = !document.querySelector('#gdGrowthChart .chart-tooltip').classList.contains('hidden');
+          const txt = document.querySelector('#gdGrowthChart .chart-tooltip').innerText;
+          fh.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true }));
+          return { vis, txt };
+        })();
+
+        // Re-focus Backtracker with active crosshair for visual screenshot
+        window.FundScopeApp.switchTab('tab-backtrack');
+        const hit2 = document.querySelector('#btWealthChart .chart-hit');
+        const rect2 = hit2.getBoundingClientRect();
+        hit2.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: rect2.left + rect2.width * 0.65, clientY: rect2.top + rect2.height * 0.45 }));
+        document.getElementById('btWealthChart').closest('.card').scrollIntoView({ block: 'center' });
+
+        return { lineTipVisible, lineTipText, crossVisible, fanVis: fanCheck.vis, fanTxt: fanCheck.txt };
+      `);
+      if (!info.lineTipVisible || !info.crossVisible || !/₹/.test(info.lineTipText) || !info.fanVis || !/Typical/.test(info.fanTxt)) {
+        throw new Error(`Interactive crosshair check failed: ${JSON.stringify(info)}`);
+      }
+      await sleep(120);
+      await cdp.screenshot('v6_crosshair_tooltip.png');
+    });
+
+    await check('P2/P3: 1280px single-row header, Global Search (⌘K), Clickable Fund Drawer & Escape close', async () => {
+      await cdp.setViewport(1280, 900);
+      await sleep(120);
+      const layout1280 = await cdp.evalJs(`
+        window.FundScopeApp.switchTab('tab-screener');
+        const headerH = document.querySelector('.app-header').getBoundingClientRect().height;
+        const scrTbl = document.getElementById('screenerTable');
+        const scrWrap = scrTbl.closest('.table-scroll');
+        const scrClipped = scrTbl.scrollWidth > scrWrap.clientWidth + 4;
+        const xTicks = Array.from(document.querySelectorAll('#screenerScatterChart svg text')).filter(t => /%$/.test(t.textContent.trim())).length;
+
+        // Open Global Search via header button, filter, click first result -> Fund Overview Drawer
+        document.getElementById('btnGlobalSearch').click();
+        const gsOpen = !document.getElementById('globalSearchModal').classList.contains('hidden');
+        const gsInp = document.getElementById('globalSearchInput');
+        gsInp.value = 'Pragati';
+        gsInp.dispatchEvent(new Event('input'));
+        document.querySelector('#globalSearchResults .gs-pick-btn').click();
+        const drawerOpen = !document.getElementById('fundDrawerBackdrop').classList.contains('hidden');
+        const drawerSvg = !!document.querySelector('#drawerGrowthChart svg path');
+        return { headerH, scrClipped, xTicks, gsOpen, drawerOpen, drawerSvg };
+      `);
+      if (
+        layout1280.headerH > 64 ||
+        layout1280.scrClipped ||
+        layout1280.xTicks < 5 ||
+        !layout1280.gsOpen ||
+        !layout1280.drawerOpen ||
+        !layout1280.drawerSvg
+      ) {
+        throw new Error(`1280px / Drawer / Global Search check failed: ${JSON.stringify(layout1280)}`);
+      }
+      await sleep(120);
+      await cdp.screenshot('v7_1280_fund_drawer.png');
+
+      // Test Escape closes Fund Drawer
+      const escClosed = await cdp.evalJs(`
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        const closed = document.getElementById('fundDrawerBackdrop').classList.contains('hidden');
+        document.getElementById('screenerTable').closest('.card').scrollIntoView({ block: 'start' });
+        window.scrollBy(0, -64);
+        return closed;
+      `);
+      if (!escClosed) throw new Error('Escape key did not close Fund Overview Drawer');
+      await sleep(100);
+      await cdp.screenshot('v7_1280_screener_clean.png');
+    });
+
     await check('Zero console errors or uncaught JS exceptions', async () => {
       if (cdp.errors.length) throw new Error(cdp.errors.join(' | '));
     });

@@ -110,7 +110,7 @@
       .map((c) => {
         const f = STATE.dataset.funds.find((x) => x.code === c);
         const shortName = f ? f.name.split(' ').slice(0, 3).join(' ') : c;
-        return `<span class="cmp-chip">${esc(shortName)} <button type="button" data-rm-cmp="${esc(c)}" aria-label="Remove ${esc(shortName)}">×</button></span>`;
+        return `<span class="cmp-chip" title="${esc(f ? f.name : c)}"><span>${esc(shortName)}</span><button type="button" data-rm-cmp="${esc(c)}" aria-label="Remove ${esc(shortName)}">×</button></span>`;
       })
       .join('');
     $('compareChips').querySelectorAll('button[data-rm-cmp]').forEach((btn) => {
@@ -141,7 +141,7 @@
       { label: 'Rolling 3Y Median', vals: items.map((it) => (it.metrics && it.metrics.roll3Y ? fmtPct(it.metrics.roll3Y.median) : '—')) },
       { label: 'Rolling 3Y Beat %', vals: items.map((it) => (it.metrics && it.metrics.roll3Y ? `${it.metrics.roll3Y.beatRatePct.toFixed(0)}%` : '—')) },
       { label: 'Worst 3Y Stretch', vals: items.map((it) => (it.metrics && it.metrics.roll3Y ? fmtPct(it.metrics.roll3Y.min) : '—')) },
-      { label: 'Downside Capture', vals: items.map((it) => (it.metrics && Number.isFinite(it.metrics.downsideCapture) ? `${it.metrics.downsideCapture.toFixed(0)}%` : '—')) },
+      { label: 'Downside Capture', vals: items.map((it) => (it.metrics ? fmtDownCap(it.metrics.downsideCapture) : '—')) },
       { label: 'Sortino Ratio', vals: items.map((it) => (it.metrics ? fmtNum(it.metrics.sortino, 2) : '—')) },
       { label: 'Max Drawdown', vals: items.map((it) => (it.metrics ? fmtPct(it.metrics.maxDD) : '—')) },
       { label: 'R² vs Benchmark', vals: items.map((it) => (it.metrics ? fmtNum(it.metrics.rSquared, 2) : '—')) },
@@ -192,6 +192,194 @@
     `;
 
     $('compareModal').classList.remove('hidden');
+    if ($('compareTray')) $('compareTray').classList.add('hidden');
+  }
+
+  function closeCompareModal() {
+    $('compareModal').classList.add('hidden');
+    renderCompareTray();
+  }
+
+  // ---------- P2: Global Search (⌘K) & Clickable Fund Overview Drawer ----------
+  function openGlobalSearch() {
+    const modal = $('globalSearchModal');
+    if (!modal) return;
+    modal.classList.remove('hidden');
+    const inp = $('globalSearchInput');
+    if (inp) {
+      inp.value = '';
+      renderGlobalSearchResults('');
+      setTimeout(() => inp.focus(), 20);
+    }
+  }
+
+  function closeGlobalSearch() {
+    if ($('globalSearchModal')) $('globalSearchModal').classList.add('hidden');
+  }
+
+  function renderGlobalSearchResults(rawQ) {
+    const ds = STATE.dataset;
+    const listEl = $('globalSearchResults');
+    const metaEl = $('globalSearchMeta');
+    if (!ds || !listEl) return;
+    const q = (rawQ || '').trim().toLowerCase();
+    const matches = q
+      ? ds.funds.filter((f) => `${f.name} ${f.amc} ${f.category} ${f.code} ${f.isin || ''}`.toLowerCase().includes(q))
+      : ds.funds.filter((f) => f.status === 'active');
+    const top = matches.slice(0, 15);
+    metaEl.textContent = q
+      ? `Showing ${top.length} of ${matches.length} matching schemes across all categories.`
+      : `Showing ${top.length} of ${ds.funds.length} Direct-Growth schemes. Type name, AMC, category, or AMFI code.`;
+
+    listEl.innerHTML = top.length
+      ? top
+          .map(
+            (f) => `
+            <div class="search-result-item">
+              <div style="min-width:0;">
+                <button type="button" class="fund-link-btn gs-pick-btn" data-code="${esc(f.code)}">${esc(f.name)}</button>
+                <div class="fund-cell-sub">${esc(f.category)} · ${esc(f.amc)} · #${esc(f.code)} · ${f.terVerified === false ? 'Fee unverified' : `TER ${f.ter.toFixed(2)}%`}</div>
+              </div>
+              <button class="btn btn-secondary btn-sm gs-pick-btn" data-code="${esc(f.code)}" type="button">Overview →</button>
+            </div>
+          `
+          )
+          .join('')
+      : '<div class="micro-note" style="padding:12px 0;">No schemes matched your search.</div>';
+
+    listEl.querySelectorAll('.gs-pick-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        closeGlobalSearch();
+        openFundDrawer(btn.dataset.code);
+      });
+    });
+  }
+
+  function openFundDrawer(code) {
+    const ds = STATE.dataset;
+    if (!ds) return;
+    const fund = ds.funds.find((f) => f.code === code);
+    if (!fund) return;
+    const catMeta = ds.categories.find((c) => c.id === fund.category);
+    const bench = ds.benchmarks[catMeta.benchmarkId];
+    const lastIdx = ds.dates.length - 1;
+    const m = E.computeFundMetrics(fund, bench.navs, ds.dates, lastIdx);
+
+    $('drawerEyebrow').textContent = `${fund.category.toUpperCase()} · ${fund.plan || 'DIRECT - GROWTH'}`;
+    $('drawerFundTitle').textContent = fund.name;
+    $('drawerFundSub').textContent = `${fund.amc} · AMFI #${fund.code}${fund.isin ? ` · ISIN ${fund.isin}` : ''}`;
+
+    const isStarred = STATE.watchlist.has(fund.code);
+    const isCompared = STATE.compareCodes.includes(fund.code);
+    const taxDesc = fund.taxClass === 'equity' ? 'Equity (20% STCG / 12.5% LTCG)' : 'Debt (Marginal Income Slab)';
+    const exitDesc = catMeta && catMeta.exitLoadPct > 0 ? `${catMeta.exitLoadPct}% if < ${catMeta.exitLoadMonths}m` : 'Nil';
+    const histSpan = fund.launchDate ? `${fund.launchDate.slice(0, 7)} → ${(fund.endDate || ds.dates[lastIdx]).slice(0, 7)}` : '—';
+
+    // Build normalized ₹1,00,000 growth curve vs category TRI benchmark over fund's history
+    const fCurve = [];
+    const bCurve = [];
+    const firstValid = fund.navs.findIndex((v) => Number.isFinite(v) && v > 0);
+    if (firstValid >= 0 && Number.isFinite(bench.navs[firstValid]) && bench.navs[firstValid] > 0) {
+      const fBase = fund.navs[firstValid];
+      const bBase = bench.navs[firstValid];
+      for (let i = firstValid; i <= lastIdx; i++) {
+        if (Number.isFinite(fund.navs[i]) && Number.isFinite(bench.navs[i])) {
+          fCurve.push({ date: ds.dates[i], value: 100000 * (fund.navs[i] / fBase) });
+          bCurve.push({ date: ds.dates[i], value: 100000 * (bench.navs[i] / bBase) });
+        }
+      }
+    }
+
+    $('drawerBody').innerHTML = `
+      <div class="drawer-actions-bar">
+        <button id="drBtnAudit" class="btn btn-primary btn-sm" type="button">Open Full Audit in Backtracker →</button>
+        <button id="drBtnStar" class="star-btn ${isStarred ? 'is-starred' : ''}" type="button" title="Toggle Watchlist">${isStarred ? '★' : '☆'}</button>
+        <button id="drBtnCmp" class="btn btn-secondary btn-sm cmp-toggle-btn ${isCompared ? 'is-picked' : ''}" type="button">${isCompared ? '✓ In Compare' : '+ Compare'}</button>
+        <button id="drBtnStress" class="btn btn-secondary btn-sm" type="button">+ Stress Test</button>
+      </div>
+
+      <div>
+        <div class="eyebrow-inline" style="margin-bottom:8px;">FUND FUNDAMENTALS &amp; STRUCTURE</div>
+        <div class="drawer-kv-grid">
+          <div class="drawer-kv"><span class="drawer-kv-k">Direct TER</span><span class="drawer-kv-v">${fund.terVerified === false ? 'Unverified' : `${fund.ter.toFixed(2)}%`}</span></div>
+          <div class="drawer-kv"><span class="drawer-kv-k">Fund Size (AUM)</span><span class="drawer-kv-v">${fund.aumCr > 0 ? `₹${fund.aumCr.toLocaleString('en-IN')} Cr` : 'Not available'}</span></div>
+          <div class="drawer-kv"><span class="drawer-kv-k">Style / Mandate</span><span class="drawer-kv-v" style="font-size:12px;">${esc(fund.style || fund.category)}</span></div>
+          <div class="drawer-kv"><span class="drawer-kv-k">Tax Treatment</span><span class="drawer-kv-v" style="font-size:11.5px;">${esc(taxDesc)}</span></div>
+          <div class="drawer-kv"><span class="drawer-kv-k">Typical Exit Load</span><span class="drawer-kv-v" style="font-size:12px;">${esc(exitDesc)}</span></div>
+          <div class="drawer-kv"><span class="drawer-kv-k">Tracked History</span><span class="drawer-kv-v" style="font-size:12px;">${esc(histSpan)}</span></div>
+        </div>
+        ${fund.manager ? `<p class="micro-note" style="margin-top:8px;"><strong>Fund Manager:</strong> ${esc(fund.manager)}</p>` : ''}
+      </div>
+
+      <div>
+        <div class="eyebrow-inline" style="margin-bottom:8px;">QUANTITATIVE SCORECARD VS. ${esc(bench.name.toUpperCase())}</div>
+        <div class="drawer-kv-grid">
+          <div class="drawer-kv"><span class="drawer-kv-k">Roll 3Y Median</span><span class="drawer-kv-v ${m && m.roll3Y && m.roll3Y.median >= 0 ? 'val-pos' : 'val-neg'}">${m && m.roll3Y ? fmtPct(m.roll3Y.median) : '—'}</span></div>
+          <div class="drawer-kv"><span class="drawer-kv-k">Roll 3Y Beat %</span><span class="drawer-kv-v">${m && m.roll3Y && Number.isFinite(m.roll3Y.beatRatePct) ? `${m.roll3Y.beatRatePct.toFixed(0)}%` : '—'}</span></div>
+          <div class="drawer-kv"><span class="drawer-kv-k">Worst 3Y Stretch</span><span class="drawer-kv-v ${m && m.roll3Y && m.roll3Y.min >= 0 ? 'val-pos' : 'val-neg'}">${m && m.roll3Y ? fmtPct(m.roll3Y.min) : '—'}</span></div>
+          <div class="drawer-kv"><span class="drawer-kv-k">Downside Capture</span><span class="drawer-kv-v">${m ? fmtDownCap(m.downsideCapture, true) : '—'}</span></div>
+          <div class="drawer-kv"><span class="drawer-kv-k">Sortino Ratio</span><span class="drawer-kv-v">${m ? fmtNum(m.sortino, 2) : '—'}</span></div>
+          <div class="drawer-kv"><span class="drawer-kv-k">Max Drawdown</span><span class="drawer-kv-v val-neg">${m ? fmtPct(m.maxDD) : '—'}</span></div>
+          <div class="drawer-kv"><span class="drawer-kv-k">Trailing 1Y</span><span class="drawer-kv-v">${m ? fmtPct(m.trail1Y) : '—'}</span></div>
+          <div class="drawer-kv"><span class="drawer-kv-k">Trailing 3Y</span><span class="drawer-kv-v">${m ? fmtPct(m.trail3Y) : '—'}</span></div>
+          <div class="drawer-kv"><span class="drawer-kv-k">R² vs TRI</span><span class="drawer-kv-v">${m ? fmtNum(m.rSquared, 2) : '—'}</span></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="eyebrow-inline" style="margin-bottom:8px;">NORMALIZED ₹1,00,000 GROWTH VS. BENCHMARK</div>
+        <div id="drawerGrowthChart" class="chart-wrap"></div>
+      </div>
+
+      <p class="micro-note" style="margin-top:0;">
+        For stock-level portfolio holdings, sector weights, and monthly AMC factsheets, verify on
+        <a href="https://www.amfiindia.com/nav-history-download" target="_blank" rel="noopener noreferrer">AMFI India ↗</a>.
+      </p>
+    `;
+
+    if (fCurve.length >= 2) {
+      C.renderLineChart($('drawerGrowthChart'), [
+        { label: fund.name.split(' ').slice(0, 3).join(' '), color: 'var(--accent)', points: fCurve },
+        { label: bench.name, color: 'var(--text-secondary)', dashed: true, points: bCurve },
+      ], { ariaLabel: `${fund.name} normalized 1 Lakh growth versus benchmark` });
+    } else {
+      $('drawerGrowthChart').innerHTML = '<div class="micro-note">Insufficient history to plot growth curve.</div>';
+    }
+
+    $('drBtnAudit').addEventListener('click', () => {
+      closeFundDrawer();
+      $('btFundSelect').value = fund.code;
+      populateBacktrackerEntryDates(fund.code);
+      switchTab('tab-backtrack');
+    });
+    $('drBtnStar').addEventListener('click', () => {
+      toggleWatchlist(fund.code);
+      const s = STATE.watchlist.has(fund.code);
+      $('drBtnStar').classList.toggle('is-starred', s);
+      $('drBtnStar').textContent = s ? '★' : '☆';
+    });
+    $('drBtnCmp').addEventListener('click', () => {
+      toggleCompareCode(fund.code);
+      const c = STATE.compareCodes.includes(fund.code);
+      $('drBtnCmp').classList.toggle('is-picked', c);
+      $('drBtnCmp').textContent = c ? '✓ In Compare' : '+ Compare';
+    });
+    $('drBtnStress').addEventListener('click', () => {
+      if (!STATE.stressHoldings.some((h) => h.code === fund.code)) {
+        if (STATE.stressHoldings.length >= 5) STATE.stressHoldings.pop();
+        STATE.stressHoldings.push({ code: fund.code, weightPct: 25 });
+      }
+      closeFundDrawer();
+      renderStressRows();
+      switchTab('tab-backtest');
+      switchTab3Sub('sub-stress');
+    });
+
+    $('fundDrawerBackdrop').classList.remove('hidden');
+  }
+
+  function closeFundDrawer() {
+    if ($('fundDrawerBackdrop')) $('fundDrawerBackdrop').classList.add('hidden');
   }
 
   // ---------- Format Helpers ----------
@@ -221,6 +409,12 @@
       currency: 'INR',
       maximumFractionDigits: 0,
     }).format(v);
+  }
+
+  function fmtDownCap(v, compact = false) {
+    if (!Number.isFinite(v)) return '—';
+    if (v < 0) return compact ? 'Gained' : 'Gained in drops';
+    return `${v.toFixed(0)}%`;
   }
 
   function $(id) {
@@ -396,6 +590,14 @@
       : 'Computes exact ₹ allocation split, optional annual SIP step-up, and post-tax outcome range.';
 
     let amount = Math.max(1000, parseFloat($('gdAmount').value) || 15000);
+    if ($('gdAmountPreview')) {
+      if (isTargetMode) {
+        const tc = Math.max(50000, parseFloat($('gdTargetCorpus').value) || 2500000);
+        $('gdAmountPreview').textContent = `Target: ${fmtInr(tc)} (${C.fmtInrShort(tc)})`;
+      } else {
+        $('gdAmountPreview').textContent = `${mode === 'sip' ? 'Monthly SIP' : 'Lump Sum'}: ${fmtInr(amount)} (${C.fmtInrShort(amount)})`;
+      }
+    }
     const revBox = $('gdReverseBox');
     if (isTargetMode) {
       const targetCorpus = Math.max(50000, parseFloat($('gdTargetCorpus').value) || 2500000);
@@ -524,14 +726,14 @@
               const dots = Array.from({ length: 10 }, (_, k) => `<i class="${k < filled ? 'on' : ''}"></i>`).join('');
               beatCell = `<span class="beat-dots" title="Ahead of its benchmark in ${f.roll3YBeatPct.toFixed(0)}% of three-year periods">${dots}</span>`;
             }
-            const dcStr = Number.isFinite(f.downsideCapture) ? `${f.downsideCapture.toFixed(0)}%` : '—';
+            const dcStr = fmtDownCap(f.downsideCapture, true);
 
             return `
               <div class="rec-fund-card ${f.isIndex ? 'is-anchor' : ''}">
                 <div class="rec-fund-top">
                   <div>
                     ${roleBadge}
-                    <div class="rec-fund-name">${esc(f.name)}</div>
+                    <div class="rec-fund-name"><button type="button" class="fund-link-btn" data-open-fund="${esc(f.code)}">${esc(f.name)}</button></div>
                     <div class="rec-fund-meta">${esc(f.style)} · ${f.terVerified === false ? 'Fee not verified' : `Direct Fee ${f.ter.toFixed(2)}%`}</div>
                   </div>
                   <div class="score-pill" title="Process & Resilience Score (0-100)">${f.resilienceScore}/100</div>
@@ -601,6 +803,10 @@
 
     stack.querySelectorAll('.cmp-toggle-btn[data-cmp]').forEach((btn) => {
       btn.addEventListener('click', () => toggleCompareCode(btn.dataset.cmp));
+    });
+
+    stack.querySelectorAll('.fund-link-btn[data-open-fund]').forEach((btn) => {
+      btn.addEventListener('click', () => openFundDrawer(btn.dataset.openFund));
     });
 
     stack.querySelectorAll('.gd-screen-btn').forEach((btn) => {
@@ -827,6 +1033,24 @@
 
     const ranked = E.rankCandidates(computed, 'custom', STATE.customWeights);
 
+    // Disable TER-dependent cutoffs gracefully when 0 schemes in this category have verified TER
+    const verifiedTerCount = ranked.filter((r) => r.fund.terVerified !== false).length;
+    const terSel = $('fltMaxTer');
+    const closetChk = $('fltHideCloset');
+    if (terSel) {
+      const noTer = verifiedTerCount === 0;
+      terSel.disabled = noTer;
+      if (noTer && terSel.value) terSel.value = '';
+      if (terSel.options[0]) {
+        terSel.options[0].textContent = noTer ? 'TER verification pending (disabled)' : 'Any Fee';
+      }
+    }
+    if (closetChk) {
+      const noTer = verifiedTerCount === 0;
+      closetChk.disabled = noTer;
+      if (noTer && closetChk.checked) closetChk.checked = false;
+    }
+
     // Tickertape-style Hard Filter Cutoffs
     const maxTer = parseFloat($('fltMaxTer') ? $('fltMaxTer').value : '');
     const minBeat = parseFloat($('fltMinBeat') ? $('fltMinBeat').value : '');
@@ -930,7 +1154,7 @@
 
         const rollBeat = m.roll3Y ? `${m.roll3Y.beatRatePct.toFixed(0)}%` : '—';
         const worst3Y = m.roll3Y ? fmtPct(m.roll3Y.min) : '—';
-        const downCap = Number.isFinite(m.downsideCapture) ? `${m.downsideCapture.toFixed(0)}%` : '—';
+        const downCap = fmtDownCap(m.downsideCapture, true);
         const rowCls = f.status !== 'active' ? 'row-dead' : f.isIndex ? 'row-highlight' : '';
         const isStarred = STATE.watchlist.has(f.code);
         const isCompared = STATE.compareCodes.includes(f.code);
@@ -943,7 +1167,7 @@
             <td>
               <div class="scheme-name-row">
                 <button type="button" class="star-btn star-inline ${isStarred ? 'is-starred' : ''}" data-star="${esc(f.code)}" title="${isStarred ? 'Remove from Watchlist' : 'Add to Watchlist'}" aria-label="Watchlist ${esc(f.name)}">${isStarred ? '★' : '☆'}</button>
-                <span class="fund-cell-name">${esc(f.name)}</span>
+                <button type="button" class="fund-link-btn fund-cell-name" data-open-fund="${esc(f.code)}">${esc(f.name)}</button>
               </div>
               <span class="fund-cell-sub">${esc(f.style)} · ${f.aumCr > 0 ? `AUM ₹${f.aumCr.toLocaleString('en-IN')} Cr` : 'AUM not available'}${f.stressTestDays50Pct ? ` · 50% Liq: ${f.stressTestDays50Pct}d` : ''}</span>
             </td>
@@ -983,6 +1207,10 @@
 
     tbody.querySelectorAll('.star-btn[data-star]').forEach((btn) => {
       btn.addEventListener('click', () => toggleWatchlist(btn.dataset.star));
+    });
+
+    tbody.querySelectorAll('.fund-link-btn[data-open-fund]').forEach((btn) => {
+      btn.addEventListener('click', () => openFundDrawer(btn.dataset.openFund));
     });
   }
 
@@ -1074,12 +1302,12 @@
     $('wfVerdictBanner').innerHTML = `
       <div class="kpi-card">
         <div class="kpi-label">Top Out-of-Sample Path</div>
-        <div class="kpi-value val-pos">${fmtPct(best.medianXirrNet)}</div>
+        <div class="kpi-value ${best.medianXirrNet >= 0 ? 'val-pos' : 'val-neg'}">${fmtPct(best.medianXirrNet)}</div>
         <div class="kpi-sub"><strong>${esc(best.short)}</strong> · Beat Index in ${best.beatIndexPct.toFixed(0)}% of cohorts</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Direct TRI Index Baseline</div>
-        <div class="kpi-value">${fmtPct(idxStrat.medianXirrNet)}</div>
+        <div class="kpi-value ${idxStrat.medianXirrNet < 0 ? 'val-neg' : ''}">${fmtPct(idxStrat.medianXirrNet)}</div>
         <div class="kpi-sub">Avg Max DD ${fmtPct(idxStrat.avgMaxDD)} · 0 switching churn</div>
       </div>
       <div class="kpi-card">
@@ -1115,7 +1343,7 @@
               <span class="fund-cell-name">${esc(s.name)} ${tag}</span>
               <span class="fund-cell-sub">${esc(s.desc)}</span>
             </td>
-            <td class="num mono ${s.medianXirrNet >= idxStrat.medianXirrNet - 1e-5 ? 'val-pos' : ''}"><strong>${fmtPct(s.medianXirrNet)}</strong></td>
+            <td class="num mono ${s.medianXirrNet < 0 ? 'val-neg' : s.medianXirrNet >= idxStrat.medianXirrNet - 1e-5 ? 'val-pos' : ''}"><strong>${fmtPct(s.medianXirrNet)}</strong></td>
             <td class="num mono">${s.id === 'index_baseline' ? 'Baseline' : `${s.beatIndexPct.toFixed(0)}%`}</td>
             <td class="num mono ${s.worstXirrNet >= 0 ? 'val-pos' : 'val-neg'}">${fmtPct(s.worstXirrNet)}</td>
             <td class="num mono val-neg">${fmtPct(s.avgMaxDD)}</td>
@@ -1526,11 +1754,11 @@
         </div>
         <div class="snap-tile">
           <div class="snap-tile-k">Downside Capture then</div>
-          <div class="snap-tile-v">${em && Number.isFinite(em.downsideCapture) ? `${em.downsideCapture.toFixed(0)}%` : '—'}</div>
+          <div class="snap-tile-v">${em ? fmtDownCap(em.downsideCapture, true) : '—'}</div>
         </div>
         <div class="snap-tile">
           <div class="snap-tile-k">Direct TER</div>
-          <div class="snap-tile-v">${bt.fund.ter.toFixed(2)}%</div>
+          <div class="snap-tile-v">${bt.fund.terVerified === false ? 'Unverified' : `${bt.fund.ter.toFixed(2)}%`}</div>
         </div>
         <div class="snap-tile">
           <div class="snap-tile-k">Scheme Status</div>
@@ -1815,11 +2043,40 @@
     initImportModal();
     loadWatchlist();
 
-    // Wire Compare Modal & Sticky Compare Tray
+    // Wire Compare Modal, Sticky Compare Tray, Global Search (⌘K), Fund Drawer & Escape key
     $('btnOpenCompare').addEventListener('click', openCompareModal);
-    $('btnCloseCompare').addEventListener('click', () => $('compareModal').classList.add('hidden'));
+    $('btnCloseCompare').addEventListener('click', closeCompareModal);
     $('compareModal').addEventListener('click', (e) => {
-      if (e.target === $('compareModal')) $('compareModal').classList.add('hidden');
+      if (e.target === $('compareModal')) closeCompareModal();
+    });
+    if ($('btnGlobalSearch')) $('btnGlobalSearch').addEventListener('click', openGlobalSearch);
+    if ($('btnCloseGlobalSearch')) $('btnCloseGlobalSearch').addEventListener('click', closeGlobalSearch);
+    if ($('globalSearchModal')) {
+      $('globalSearchModal').addEventListener('click', (e) => {
+        if (e.target === $('globalSearchModal')) closeGlobalSearch();
+      });
+    }
+    if ($('globalSearchInput')) {
+      $('globalSearchInput').addEventListener('input', (e) => renderGlobalSearchResults(e.target.value));
+    }
+    if ($('btnCloseDrawer')) $('btnCloseDrawer').addEventListener('click', closeFundDrawer);
+    if ($('fundDrawerBackdrop')) {
+      $('fundDrawerBackdrop').addEventListener('click', (e) => {
+        if (e.target === $('fundDrawerBackdrop')) closeFundDrawer();
+      });
+    }
+    document.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        openGlobalSearch();
+        return;
+      }
+      if (e.key === 'Escape') {
+        closeFundDrawer();
+        closeGlobalSearch();
+        if ($('compareModal') && !$('compareModal').classList.contains('hidden')) closeCompareModal();
+        if ($('importModal') && !$('importModal').classList.contains('hidden')) $('importModal').classList.add('hidden');
+      }
     });
     $('btnClearCompare').addEventListener('click', () => {
       STATE.compareCodes = [];
@@ -2038,6 +2295,9 @@
       renderTaxHarvester,
       renderBacktracker,
       openCompareModal,
+      closeCompareModal,
+      openGlobalSearch,
+      openFundDrawer,
       toggleCompareCode,
       toggleWatchlist,
     };

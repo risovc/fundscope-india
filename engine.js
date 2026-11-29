@@ -380,10 +380,10 @@
         const upBAnn = Math.pow(upB, 12 / upN) - 1;
         upsideCapture = Math.abs(upBAnn) > 1e-6 ? (upFAnn / upBAnn) * 100 : 100;
       }
-      if (dnN > 0 && dnB !== 1) {
+      if (dnN >= 4 && dnB < 0.985) {
         const dnFAnn = Math.pow(dnF, 12 / dnN) - 1;
         const dnBAnn = Math.pow(dnB, 12 / dnN) - 1;
-        downsideCapture = Math.abs(dnBAnn) > 1e-6 ? (dnFAnn / dnBAnn) * 100 : 100;
+        downsideCapture = Math.abs(dnBAnn) > 1e-4 ? (dnFAnn / dnBAnn) * 100 : NaN;
       }
     }
 
@@ -486,6 +486,35 @@
   }
 
   /**
+   * Defensive runtime sanitizer for proxy benchmark series: clamps impossible single-month
+   * face-value consolidation spikes (e.g. a Liquid fund jumping 100x from Rs 10 to Rs 1000).
+   */
+  function sanitizeSeriesForCategory(navs, categoryId) {
+    if (!Array.isArray(navs) || navs.length < 2) return navs;
+    const isUltraStable = categoryId === 'Liquid & Arbitrage';
+    const isShortDebt = categoryId === 'Short Duration Debt';
+    if (!isUltraStable && !isShortDebt) return navs;
+    const maxMo = isUltraStable ? 0.035 : 0.06;
+    const minMo = isUltraStable ? -0.035 : -0.06;
+    const out = [navs[0]];
+    for (let i = 1; i < navs.length; i++) {
+      const prev = navs[i - 1];
+      const cur = navs[i];
+      if (!isNum(prev) || !isNum(cur) || prev <= 0) {
+        out.push(out[out.length - 1]);
+        continue;
+      }
+      let r = cur / prev - 1;
+      if (r > maxMo || r < minMo) {
+        // Replace impossible split/data-corruption spike with steady category carry
+        r = isUltraStable ? 0.0052 : 0.0058;
+      }
+      out.push(out[out.length - 1] * (1 + r));
+    }
+    return out;
+  }
+
+  /**
    * Horizon Analyzer: Empirical probability of loss, median/worst rolling CAGR,
    * and tax guidance for every SEBI category given a user's target horizon (in years) & tax slab.
    */
@@ -495,7 +524,7 @@
 
     for (const cat of dataset.categories) {
       const bench = dataset.benchmarks[cat.benchmarkId];
-      const navs = bench.navs;
+      const navs = sanitizeSeriesForCategory(bench.navs, cat.id);
       const rollRets = [];
       let negCount = 0;
 
@@ -962,7 +991,13 @@
     const catFunds = dataset.funds.filter((f) => f.category === categoryId);
     const activeCatFunds = catFunds.filter((f) => !f.isIndex);
     const indexFunds = catFunds.filter((f) => f.isIndex);
-    const indexFund = indexFunds[0] || {
+    // Use official NSE TRI benchmark series whenever available OR if index funds launched after the earliest cohort
+    const earliestNeeded = Math.min(n - 1, lookbackMonths);
+    const fullHistoryIndexFund =
+      bench.source === 'official_nse_tri'
+        ? null
+        : indexFunds.find((f) => isNum(f.navs[earliestNeeded]) && isNum(f.navs[n - 1]));
+    const indexFund = fullHistoryIndexFund || {
       code: bench.id,
       name: bench.name,
       category: categoryId,
@@ -1247,14 +1282,19 @@
     const entryRank3Y = peerMetricsAtEntry.findIndex((m) => m.code === fund.code) + 1;
 
     // 2. Buy-and-Hold simulation of chosen fund vs Index vs Category Peer Median
-    const indexFund =
-      dataset.funds.find((f) => f.category === fund.category && f.isIndex) || {
-        code: bench.id,
-        name: bench.name,
-        category: fund.category,
-        taxClass: catMeta.taxClass === 'mixed' ? 'equity' : catMeta.taxClass,
-        navs: bench.navs,
-      };
+    // Always use Official NSE TRI benchmark if available, OR only pick a Direct Index fund that actually existed on `entryIdx`
+    // (prevents newly-launched index funds with null pre-launch NAVs from flat-lining at Rs 0!)
+    const eligibleIndexFund =
+      bench.source === 'official_nse_tri'
+        ? null
+        : dataset.funds.find((f) => f.category === fund.category && f.isIndex && isNum(f.navs[entryIdx]) && isNum(f.navs[endIdx]));
+    const indexFund = eligibleIndexFund || {
+      code: bench.id,
+      name: bench.name,
+      category: fund.category,
+      taxClass: catMeta.taxClass === 'mixed' ? 'equity' : catMeta.taxClass,
+      navs: bench.navs,
+    };
 
     const steps = endIdx - entryIdx + 1;
     const holdSchedule = Array.from({ length: steps }, () => [fund]);
@@ -1718,10 +1758,16 @@
             }
           }
           if (Number.isFinite(m.downsideCapture) && m.downsideCapture < 92 && f.taxClass === 'equity') {
-            const lessPct = Math.round(100 - m.downsideCapture);
-            whyPoints.push(
-              `Crash resilience: historically fell ~${lessPct}% less than its benchmark during down months.`
-            );
+            if (m.downsideCapture < 0) {
+              whyPoints.push(
+                'Positive crash cushion: historically gained value even during benchmark down months.'
+              );
+            } else {
+              const lessPct = Math.round(100 - m.downsideCapture);
+              whyPoints.push(
+                `Crash resilience: historically fell ~${lessPct}% less than its benchmark during down months.`
+              );
+            }
           }
           if (m.roll3Y && m.roll3Y.min >= 0) {
             whyPoints.push(
@@ -1851,13 +1897,17 @@
     const cohortNetXirrs = [];
     const cohortCurves = [];
 
-    // Build blended monthly index proxy (100 base) using allocated weights
+    // Build blended monthly index proxy (100 base) using allocated weights (with outlier protection for Liquid/Debt)
+    const cleanBenchByCat = new Map();
+    for (const slot of rawAlloc) {
+      const cm = dataset.categories.find((c) => c.id === slot.category);
+      cleanBenchByCat.set(slot.category, sanitizeSeriesForCategory(dataset.benchmarks[cm.benchmarkId].navs, slot.category));
+    }
     const blendedNavs = [100];
     for (let i = 1; i < dates.length; i++) {
       let r = 0;
       for (const slot of rawAlloc) {
-        const cm = dataset.categories.find((c) => c.id === slot.category);
-        const bn = dataset.benchmarks[cm.benchmarkId].navs;
+        const bn = cleanBenchByCat.get(slot.category);
         if (isNum(bn[i]) && isNum(bn[i - 1]) && bn[i - 1] > 0) {
           r += (slot.weight / 100) * (bn[i] / bn[i - 1] - 1);
         }

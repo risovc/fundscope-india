@@ -28,7 +28,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=20261129c" />
 </head>
 <body>
   <!-- Single-Row Minimal Swiss Top Bar -->
@@ -50,6 +50,10 @@
       </nav>
 
       <div class="header-utilities">
+        <button id="btnGlobalSearch" class="util-search-btn" type="button" title="Search any mutual fund (⌘K or /)" aria-label="Search any mutual fund">
+          <span>Search funds…</span>
+          <kbd>⌘K</kbd>
+        </button>
         <button id="btnOpenImport" class="util-link" type="button">Import</button>
         <button id="btnExportReport" class="util-link" type="button">Export</button>
         <button id="btnThemeToggle" class="util-icon" type="button" aria-label="Toggle dark mode" title="Toggle paper / ink dark mode">◐</button>
@@ -116,6 +120,7 @@
               </select>
             </div>
             <span id="gdAmountHelp" class="field-help">Computes exact ₹ allocation split, optional annual SIP step-up, and post-tax outcome range.</span>
+            <span id="gdAmountPreview" class="inr-preview mono"></span>
           </div>
 
           <div class="field">
@@ -1054,6 +1059,36 @@
     </div>
   </div>
 
+  <!-- Global Quick Search Modal (⌘K) -->
+  <div id="globalSearchModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="globalSearchTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="globalSearchTitle">Quick Fund Search (All Categories)</h3>
+        <button id="btnCloseGlobalSearch" class="banner-close" type="button" aria-label="Close search">×</button>
+      </div>
+      <div class="modal-body">
+        <input id="globalSearchInput" type="text" placeholder="Type fund name, AMC, category, or AMFI code (e.g. Parag Parikh, HDFC, 122639)…" autocomplete="off" />
+        <div id="globalSearchMeta" class="micro-note" style="margin-top:8px;">Type to search across all Direct-Growth schemes. Press Esc to close.</div>
+        <div id="globalSearchResults" class="search-results" style="max-height:340px; margin-top:10px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Clickable Fund Overview Drawer -->
+  <div id="fundDrawerBackdrop" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="drawerFundTitle">
+    <aside id="fundDrawer" class="fund-drawer">
+      <div class="drawer-head">
+        <div style="min-width:0;">
+          <div id="drawerEyebrow" class="eyebrow-inline">FUND OVERVIEW</div>
+          <h3 id="drawerFundTitle" class="drawer-title">Scheme Overview</h3>
+          <div id="drawerFundSub" class="fund-cell-sub"></div>
+        </div>
+        <button id="btnCloseDrawer" class="banner-close" type="button" aria-label="Close fund overview">×</button>
+      </div>
+      <div id="drawerBody" class="drawer-body"></div>
+    </aside>
+  </div>
+
   <footer class="app-footer">
     <div class="footer-inner">
       <span>FUNDSCOPE INDIA · OPEN EVIDENCE-BASED MUTUAL FUND RESEARCH</span>
@@ -1061,8 +1096,8 @@
     </div>
   </footer>
 
-  <script src="engine.js"></script>
-  <script src="charts.js"></script>
-  <script src="app.js"></script>
+  <script src="engine.js?v=20261129c"></script>
+  <script src="charts.js?v=20261129c"></script>
+  <script src="app.js?v=20261129c"></script>
 </body>
 </html>

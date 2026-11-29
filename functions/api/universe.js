@@ -70,7 +70,7 @@ export async function onRequestGet(context) {
 
     const headers = new Headers();
     headers.set('Content-Type', 'application/json; charset=utf-8');
-    headers.set('Cache-Control', 'public, max-age=3600, s-maxage=21600');
+    headers.set('Cache-Control', 'public, max-age=300, s-maxage=300, stale-while-revalidate=3600');
     headers.set('Access-Control-Allow-Origin', '*');
     headers.set('X-FundScope-Source', 'cloudflare-r2');
     if (obj.httpEtag) headers.set('ETag', obj.httpEtag);
