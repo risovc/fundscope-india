@@ -1218,5 +1218,84 @@
   <script src="engine.js?v=20261129f"></script>
   <script src="charts.js?v=20261129f"></script>
   <script src="app.js?v=20261129f"></script>
+<!--
+  Drop-in Static Methodology & Tax Guide for invest.chakrabortty.in (repo: risovc/fundscope-india)
+  Paste directly in raw index.html BELOW the main app container (outside modals/tabs)
+  so Googlebot and readers can inspect the full quantitative methodology in raw HTML source.
+-->
+<section id="fundscope-methodology-guide" aria-label="FundScope India Methodology and Tax Reference" style="max-width:1100px; margin:48px auto; padding:32px 24px; border-top:1px solid rgba(148,163,184,0.2); line-height:1.75;">
+    <h2>Quantitative Mutual Fund Selection, Walk-Forward Backtesting &amp; Indian Tax Methodology</h2>
+    <p>
+        Choosing Indian mutual funds by sorting last year's top-performing schemes is one of the most reliable ways for retail investors to buy high and underperform over a full market cycle. Point-to-point trailing returns are heavily sensitive to recent market regimes—a single momentum rally in small-cap or sectoral stocks can make a volatile fund appear unbeatable right before a 35% drawdown. <strong>FundScope India</strong> replaces point-in-time return chasing with empirical, browser-native quantitative evaluation over historical <strong>AMFI Direct-Growth Net Asset Value (NAV)</strong> data spanning more than a decade of Indian bull, bear, and sideways cycles.
+    </p>
+
+    <h3>1. Rolling Returns &amp; Benchmark Beat Rate</h3>
+    <p>
+        Instead of checking a single start date and end date, FundScope computes <strong>rolling annualized returns (rolling CAGR)</strong> across every overlapping window matching the investor's chosen horizon (for example, every possible 3-year or 5-year holding window across the 2013–2026 AMFI dataset):
+    </p>
+    <ul>
+        <li><strong>Distribution over averages:</strong> Rather than showing one optimistic average return, FundScope reports the <strong>10th percentile (unlucky entry)</strong>, <strong>50th percentile (typical median)</strong>, and <strong>90th percentile (favorable cycle)</strong> outcomes for both Monthly SIP (XIRR) and Lump-Sum deployments.</li>
+        <li><strong>Rolling Benchmark Beat Rate:</strong> Measures the exact percentage of rolling windows in which an active scheme outperformed its low-cost index benchmark. Funds with strong beat rates paired with reasonable expense ratios rank higher than erratic top-decile gamblers.</li>
+        <li><strong>Downside Crash Cushion:</strong> Evaluates maximum historical drawdown and recovery duration during major market shocks (such as 2018 mid/small-cap stress and March 2020 COVID-19 drawdowns), ensuring recommended portfolios align with the investor's stated 30%-crash comfort level.</li>
+    </ul>
+
+    <h3>2. No-Lookahead Walk-Forward Backtesting</h3>
+    <p>
+        A classic flaw in retail backtesters is <em>lookahead bias</em>—picking funds today that are known winners in hindsight and simulating what would have happened if you bought them ten years ago. FundScope's <strong>Backtracker</strong> prevents this via strict <strong>walk-forward out-of-sample testing</strong>:
+    </p>
+    <ol>
+        <li>At each historical review date <em>T</em>, the screening engine is permitted to see <strong>only NAV data published prior to date T</strong>.</li>
+        <li>Funds are scored and shortlisted strictly on their pre-<em>T</em> rolling consistency, downside capture, and fee efficiency.</li>
+        <li>Portfolio performance is then measured forward from <em>T</em> to <em>T + H</em> using real subsequent NAVs, revealing whether the selection discipline genuinely added resilience out-of-sample compared to a simple Nifty 50 / Flexi-Cap index anchor.</li>
+    </ol>
+    <p>
+        For short-term goals (under 3 years) or conservative drawdown profiles, FundScope applies a <strong>loss-avoidance guardrail</strong> that automatically excludes pure mid-cap, small-cap, and thematic equity categories whose historical 1-to-3 year worst-case outcomes frequently fall negative.
+    </p>
+
+    <h3>3. Indian Mutual Fund Tax Treatment (STCG vs. LTCG Assumptions)</h3>
+    <p>
+        Pre-tax returns often mislead investors in higher marginal income tax brackets (20%–30% slab), especially when comparing fixed-income categories. FundScope models post-tax Indian mutual fund outcomes using current post-Finance Act 2024 capital gains rules:
+    </p>
+    <ul>
+        <li><strong>Equity-Oriented Schemes (&ge;65% domestic equity — including Index, Flexi-Cap, Mid-Cap, Aggressive Hybrid, Equity Savings, and Arbitrage Funds):</strong>
+            <ul>
+                <li><em>Short-Term Capital Gains (STCG, held &le; 12 months):</em> Taxed at <strong>20%</strong> (plus applicable surcharge/cess).</li>
+                <li><em>Long-Term Capital Gains (LTCG, held &gt; 12 months):</em> Gains above the annual <strong>&#8377;1.25 lakh</strong> exemption threshold are taxed at <strong>12.5%</strong> without indexation.</li>
+            </ul>
+        </li>
+        <li><strong>Specified Debt &amp; Liquid Mutual Funds (&lt;35% equity, purchased on or after April 1, 2023):</strong>
+            <ul>
+                <li>Capital gains—regardless of holding period—are taxed at the investor's <strong>marginal income tax slab rate</strong> (e.g., 30% for high-income taxpayers).</li>
+            </ul>
+        </li>
+        <li><strong>Why Arbitrage &amp; Equity Savings Often Beat Debt Post-Tax:</strong> For an investor in the 30% tax bracket holding surplus cash for 12–36 months, an Arbitrage Fund delivering ~7.0% pre-tax taxed at 12.5% LTCG (after the &#8377;1.25L annual exemption) can retain noticeably higher post-tax compounding than a Liquid or Short-Duration Debt Fund taxed at 30% slab rates. FundScope surfaces this tax-adjusted trade-off automatically when you enter your marginal slab.</li>
+    </ul>
+
+    <h3>4. Core-and-Satellite Direct-Plan Philosophy</h3>
+    <p>
+        Every blueprint pairs low-cost <strong>Direct-Growth Index anchors</strong> (avoiding regular-plan distributor trail commissions that compound away 0.5%–1.0% annually) with selectively filtered active funds only where historical rolling evidence justifies the active fee. All calculations execute privately inside your browser with zero user tracking or brokerage referrals.
+    </p>
+    <p>
+        <em>Disclaimer: FundScope India is an educational historical analytics tool and does not constitute SEBI-registered investment or tax advice. Mutual fund investments are subject to market risks, and tax laws may change. Review our <a href="https://chakrabortty.in/terms">Terms &amp; Disclaimer</a> and <a href="https://chakrabortty.in/privacy-policy">Privacy Policy</a>.</em>
+    </p>
+</section>
+  <!--
+  Drop-in Persistent Trust Footer for ALL chakrabortty.in subdomains:
+  Paste before </body> in psv_cal, ppi_hdpe, fundscope-india, and moire.
+-->
+<footer class="ck-trust-footer" style="margin-top:48px; padding:28px 20px; border-top:1px solid rgba(148,163,184,0.2); font-family:system-ui,-apple-system,sans-serif; font-size:0.875rem; color:#94a3b8;">
+    <div style="max-width:1120px; margin:0 auto; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:14px;">
+        <p style="margin:0;">
+            &copy; 2026 <a href="https://chakrabortty.in/" style="color:inherit; text-decoration:underline;">Chakrabortty.in</a> · Calculations execute locally in your browser for preliminary &amp; educational use.
+        </p>
+        <nav aria-label="Platform legal links" style="display:flex; flex-wrap:wrap; gap:16px;">
+            <a href="https://chakrabortty.in/" style="color:#60a5fa; text-decoration:none;">Platform Hub</a>
+            <a href="https://chakrabortty.in/about" style="color:#60a5fa; text-decoration:none;">About</a>
+            <a href="https://chakrabortty.in/privacy-policy" style="color:#60a5fa; text-decoration:none;">Privacy Policy</a>
+            <a href="https://chakrabortty.in/terms" style="color:#60a5fa; text-decoration:none;">Terms &amp; Disclaimer</a>
+            <a href="https://chakrabortty.in/contact" style="color:#60a5fa; text-decoration:none;">Contact</a>
+        </nav>
+    </div>
+</footer>
 </body>
 </html>
