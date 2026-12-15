@@ -1,0 +1,41 @@
+name: CI — Engine & Pipeline Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Syntax check frontend & server JavaScript
+        run: |
+          node --check engine.js
+          node --check charts.js
+          node --check app.js
+          node --check server.js
+
+      - name: Run quant engine unit tests
+        run: node tests/verify_engine.js
+
+      - name: Run Python sync pipeline unit tests
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v

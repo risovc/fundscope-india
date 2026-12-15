@@ -85,7 +85,7 @@
    * Raw NSE TRI has 0.00% TER and 0.00% tracking error; subtracting realistic Direct Index TER + tracking
    * difference prevents tilting every beat-rate and Strategy Lab verdict against active funds.
    */
-  function buildInvestableIndexFund(bench, catMeta, indexFunds, earliestNeededIdx, lastIdx) {
+  function buildInvestableIndexFund(bench, catMeta, indexFunds, earliestNeededIdx, lastIdx, dates) {
     const catId = catMeta.id;
     const fullHistoryReal =
       bench.source !== 'official_nse_tri' && Array.isArray(indexFunds)
@@ -114,10 +114,14 @@
     }
 
     const monthlyFactor = annualDrag > 0 ? Math.pow(1 - annualDrag, 1 / 12) : 1.0;
+    const proxyFromYm = typeof bench.proxyFrom === 'string' && bench.proxyFrom ? bench.proxyFrom : null;
     let cumDrag = 1.0;
     const netNavs = bench.navs.map((v, i) => {
       if (!isNum(v)) return null;
-      if (i > 0) cumDrag *= monthlyFactor;
+      const ym = Array.isArray(dates) && dates[i] ? dates[i].slice(0, 7) : null;
+      // Do not double-deduct index drag on trailing months already bridged from net-of-fee index funds
+      const isAlreadyProxy = proxyFromYm && ym && ym >= proxyFromYm;
+      if (i > 0 && !isAlreadyProxy) cumDrag *= monthlyFactor;
       return +(v * cumDrag).toFixed(4);
     });
 
@@ -410,8 +414,11 @@
       let mdd = 0;
       let maxRec = 0;
       let uSq = 0;
+      let absDdSum = 0;
+      let underwaterCnt = 0;
       let uCnt = 0;
       let ddStart = -1;
+      let lastDd = 0;
       for (let i = winStart; i <= last; i++) {
         const v = navs[i];
         if (!isNum(v)) continue;
@@ -423,10 +430,14 @@
           }
           pk = v;
           pkIdx = i;
+          lastDd = 0;
         } else {
           if (ddStart === -1) ddStart = pkIdx;
           const dd = v / pk - 1;
           if (dd < mdd) mdd = dd;
+          lastDd = dd;
+          absDdSum += -dd;
+          underwaterCnt++;
           const ddPct = dd * 100;
           uSq += ddPct * ddPct;
           const ongoingRec = i - ddStart;
@@ -438,6 +449,10 @@
         maxDD: mdd,
         maxRecoveryMonths: maxRec,
         ulcerIndex: uCnt > 0 ? Math.sqrt(uSq / uCnt) : 0,
+        painIndex: uCnt > 0 ? absDdSum / uCnt : 0,
+        pctUnderwater: uCnt > 0 ? (underwaterCnt / uCnt) * 100 : 0,
+        currentDD: lastDd,
+        currentUnderwaterMonths: ddStart !== -1 ? last - ddStart : 0,
       };
     }
 
@@ -446,8 +461,12 @@
     const maxDD = dd5Y.maxDD;
     const maxRecoveryMonths = dd5Y.maxRecoveryMonths;
     const ulcerIndex = dd5Y.ulcerIndex;
+    const painIndex = dd5Y.painIndex;
     const fullMaxDD = ddFull.maxDD;
     const fullMaxRecoveryMonths = ddFull.maxRecoveryMonths;
+    const currentDD = ddFull.currentDD;
+    const currentUnderwaterMonths = ddFull.currentUnderwaterMonths;
+    const pctMonthsUnderwater = ddFull.pctUnderwater;
 
     // Debt Credit-Event Detection: flag single-month NAV write-downs <= -3.0% on debt schemes (e.g. IL&FS, DHFL, Franklin)
     const creditEvents = [];
@@ -472,6 +491,13 @@
     let jensenAlpha = NaN;
     let upsideCapture = NaN;
     let downsideCapture = NaN;
+    let captureRatio = NaN;
+    let captureSpread = NaN;
+    let treynor = NaN;
+    let mSquared = NaN;
+    let mSquaredAlpha = NaN;
+    let battingAvgPct = NaN;
+    let benchAnnVol = NaN;
 
     if (fRets.length >= 12) {
       const mf = mean(fRets);
@@ -480,6 +506,7 @@
       let varF = 0;
       let varB = 0;
       const activeRets = [];
+      let beatMoCount = 0;
       let upF = 1;
       let upB = 1;
       let upN = 0;
@@ -493,7 +520,9 @@
         cov += df * db;
         varF += df * df;
         varB += db * db;
-        activeRets.push(fRets[i] - bRets[i]);
+        const ar = fRets[i] - bRets[i];
+        activeRets.push(ar);
+        if (ar >= 0) beatMoCount++;
         if (bRets[i] > 0) {
           upF *= 1 + fRets[i];
           upB *= 1 + bRets[i];
@@ -504,10 +533,12 @@
           dnN++;
         }
       }
+      battingAvgPct = (beatMoCount / fRets.length) * 100;
       if (varB > 1e-12) {
         beta = cov / varB;
         rSquared = varF > 1e-12 ? (cov * cov) / (varF * varB) : 1;
       }
+      benchAnnVol = stddev(bRets, true) * Math.sqrt(12);
       trackingError = stddev(activeRets, true) * Math.sqrt(12);
       const bAnnRet = cagrFromValues(benchNavs[riskStart], benchNavs[last], last - riskStart);
       if (isNum(beta) && isNum(bAnnRet)) {
@@ -515,6 +546,13 @@
       }
       if (trackingError > 1e-9 && isNum(bAnnRet)) {
         infoRatio = (annRetRiskWin - bAnnRet) / trackingError;
+      }
+      if (isNum(beta) && beta >= 0.25 && isNum(rSquared) && rSquared >= 0.40 && isNum(annRetRiskWin)) {
+        treynor = (annRetRiskWin - rfAvgAnn) / beta;
+      }
+      if (isNum(sharpe) && isNum(benchAnnVol) && isNum(bAnnRet)) {
+        mSquared = rfAvgAnn + sharpe * benchAnnVol;
+        mSquaredAlpha = mSquared - bAnnRet;
       }
       if (upN > 0 && upB !== 1) {
         const upFAnn = Math.pow(upF, 12 / upN) - 1;
@@ -525,6 +563,83 @@
         const dnFAnn = Math.pow(dnF, 12 / dnN) - 1;
         const dnBAnn = Math.pow(dnB, 12 / dnN) - 1;
         downsideCapture = Math.abs(dnBAnn) > 1e-4 ? (dnFAnn / dnBAnn) * 100 : NaN;
+      }
+      if (isNum(upsideCapture) && isNum(downsideCapture)) {
+        captureSpread = upsideCapture - downsideCapture;
+        if (downsideCapture > 1.0) {
+          captureRatio = Math.min(10.0, upsideCapture / downsideCapture);
+        }
+      }
+    }
+
+    // Drawdown-adjusted, distribution-free, tail-risk & streak ratios (strictly <= last)
+    const calmar = isNum(annRetRiskWin) && maxDD < -0.005 ? annRetRiskWin / Math.abs(maxDD) : NaN;
+    const calmarFull = isNum(sinceInception) && fullMaxDD < -0.005 ? sinceInception / Math.abs(fullMaxDD) : NaN;
+    const martinRatio = isNum(annRetRiskWin) && ulcerIndex > 0.15 ? (annRetRiskWin - rfAvgAnn) / (ulcerIndex / 100) : NaN;
+    const painRatio = isNum(annRetRiskWin) && painIndex > 0.0015 ? (annRetRiskWin - rfAvgAnn) / painIndex : NaN;
+    const cumRetFull = isNum(navs[first]) && navs[first] > 0 && isNum(endNav) ? endNav / navs[first] - 1 : NaN;
+    const recoveryFactor = isNum(cumRetFull) && fullMaxDD < -0.005 ? cumRetFull / Math.abs(fullMaxDD) : NaN;
+
+    // Omega Ratio (MAR = month-matched 91-day T-Bill) over risk window
+    let omegaRatio = NaN;
+    if (fRets.length >= 12) {
+      let gainAbove = 0;
+      let lossBelow = 0;
+      for (let i = 0; i < fRets.length; i++) {
+        const ex = fRets[i] - rfMonthlies[i];
+        if (ex > 0) gainAbove += ex;
+        else lossBelow += -ex;
+      }
+      omegaRatio = lossBelow > 1e-9 ? Math.min(9.99, gainAbove / lossBelow) : (gainAbove > 0 ? 9.99 : 1.0);
+    }
+
+    // Full-history monthly return distribution stats (VaR/CVaR 95%, Tail Ratio, Gain/Loss, Streaks)
+    const allRets = monthlyReturns(navs, first, last);
+    let var95 = NaN;
+    let cvar95 = NaN;
+    let tailRatio = NaN;
+    let positiveMonthsPct = NaN;
+    let gainLossRatio = NaN;
+    let worstMonth = NaN;
+    let bestMonth = NaN;
+    let maxWinStreak = 0;
+    let maxLossStreak = 0;
+    if (allRets.length >= 6) {
+      const sortedR = allRets.slice().sort((a, b) => a - b);
+      worstMonth = sortedR[0];
+      bestMonth = sortedR[sortedR.length - 1];
+      if (allRets.length >= 12) {
+        var95 = percentile(sortedR, 5);
+        const tailN = Math.max(1, Math.ceil(sortedR.length * 0.05));
+        cvar95 = mean(sortedR.slice(0, tailN));
+        const p95 = percentile(sortedR, 95);
+        if (var95 < -0.001 && isNum(p95)) {
+          tailRatio = Math.min(9.99, Math.abs(p95) / Math.abs(var95));
+        }
+      }
+      const posR = [];
+      const negR = [];
+      let curW = 0;
+      let curL = 0;
+      for (const r of allRets) {
+        if (r > 0) {
+          posR.push(r);
+          curW++;
+          curL = 0;
+          if (curW > maxWinStreak) maxWinStreak = curW;
+        } else if (r < 0) {
+          negR.push(-r);
+          curL++;
+          curW = 0;
+          if (curL > maxLossStreak) maxLossStreak = curL;
+        } else {
+          curW = 0;
+          curL = 0;
+        }
+      }
+      positiveMonthsPct = (posR.length / allRets.length) * 100;
+      if (posR.length && negR.length) {
+        gainLossRatio = Math.min(9.99, mean(posR) / mean(negR));
       }
     }
 
@@ -547,12 +662,27 @@
         }
       }
       if (!fRoll.length) return null;
+      const p10 = percentile(fRoll, 10);
+      const p25 = percentile(fRoll, 25);
+      const p75 = percentile(fRoll, 75);
+      const p90 = percentile(fRoll, 90);
+      const above8 = fRoll.filter((v) => v >= 0.08).length;
+      const above12 = fRoll.filter((v) => v >= 0.12).length;
+      const above15 = fRoll.filter((v) => v >= 0.15).length;
       return {
         windows: fRoll.length,
         median: median(fRoll),
         min: Math.min(...fRoll),
         max: Math.max(...fRoll),
-        p10: percentile(fRoll, 10),
+        p10,
+        p25,
+        p75,
+        p90,
+        iqr: p75 - p25,
+        spread: p90 - p10,
+        pctAbove8: (above8 / fRoll.length) * 100,
+        pctAbove12: (above12 / fRoll.length) * 100,
+        pctAbove15: (above15 / fRoll.length) * 100,
         beatRatePct: excessRoll.length ? (beatCount / excessRoll.length) * 100 : NaN,
         negRatePct: (negCount / fRoll.length) * 100,
         medianExcess: excessRoll.length ? median(excessRoll) : NaN,
@@ -588,6 +718,19 @@
       trackingError < 0.032 &&
       (feeForRank >= 0.50 || (isNum(activeFeeRatio) && activeFeeRatio >= 15));
 
+    const regTer = isNum(fund.regTer) && fund.regTer > 0 ? fund.regTer : NaN;
+    const regBer = isNum(fund.regBer) && fund.regBer > 0 ? fund.regBer : NaN;
+    const brokerage = isNum(fund.brokerage) && fund.brokerage >= 0 ? fund.brokerage : NaN;
+    const txCost = isNum(fund.txCost) && fund.txCost >= 0 ? fund.txCost : NaN;
+    const levies = isNum(fund.levies) && fund.levies >= 0 ? fund.levies : NaN;
+    const commissionSpread = isNum(regTer) && isNum(verifiedFee) && regTer >= verifiedFee ? +(regTer - verifiedFee).toFixed(2) : NaN;
+    const tradingCost = isNum(brokerage) || isNum(txCost) || isNum(levies)
+      ? +((isNum(brokerage) ? brokerage : 0) + (isNum(txCost) ? txCost : 0) + (isNum(levies) ? levies : 0)).toFixed(2)
+      : (isNum(verifiedFee) && isNum(berVal) && verifiedFee >= berVal ? +(verifiedFee - berVal).toFixed(2) : NaN);
+    const alphaToFeeRatio = isNum(jensenAlpha) && isNum(feeForRank) && feeForRank >= 0.05
+      ? jensenAlpha / (feeForRank / 100)
+      : NaN;
+
     const aumCapacityFlag =
       (fund.category === 'Small Cap' && fund.aumCr >= 30000) ||
       (fund.category === 'Mid Cap' && fund.aumCr >= 42000)
@@ -608,6 +751,13 @@
       // An unverified fee is an assumed default, so it must not take part in ranking.
       ter: verifiedFee,
       ber: berVal,
+      regTer,
+      regBer,
+      brokerage,
+      txCost,
+      levies,
+      commissionSpread,
+      tradingCost,
       feeForRank,
       terVerified: fund.terVerified !== false,
       aumCr: fund.aumCr,
@@ -623,24 +773,52 @@
       trail3Y,
       trail5Y,
       sinceInception,
+      annRetRiskWin,
       mom12Skip1,
       annVol,
+      benchAnnVol,
       sharpe,
       sortino,
+      calmar,
+      calmarFull,
+      martinRatio,
+      painIndex,
+      painRatio,
+      omegaRatio,
+      treynor,
+      mSquared,
+      mSquaredAlpha,
       maxDD,
       maxRecoveryMonths,
       fullMaxDD,
       fullMaxRecoveryMonths,
+      currentDD,
+      currentUnderwaterMonths,
+      pctMonthsUnderwater,
+      recoveryFactor,
       ulcerIndex,
+      var95,
+      cvar95,
+      tailRatio,
+      battingAvgPct,
+      positiveMonthsPct,
+      gainLossRatio,
+      worstMonth,
+      bestMonth,
+      maxWinStreak,
+      maxLossStreak,
       creditEvents,
       beta,
       rSquared,
       trackingError,
       activeFeeRatio,
+      alphaToFeeRatio,
       infoRatio,
       jensenAlpha,
       upsideCapture,
       downsideCapture,
+      captureRatio,
+      captureSpread,
       roll1Y,
       roll3Y,
       roll5Y,
@@ -827,6 +1005,11 @@
       false
     );
     const rMom = pctRank(candidates.map((c) => c.metrics.mom12Skip1), true);
+    const rCalmar = pctRank(candidates.map((c) => c.metrics.calmar), true);
+    const rMartin = pctRank(candidates.map((c) => c.metrics.martinRatio), true);
+    const rInfo = pctRank(candidates.map((c) => c.metrics.infoRatio), true);
+    const rAlpha = pctRank(candidates.map((c) => c.metrics.jensenAlpha), true);
+    const rCapRatio = pctRank(candidates.map((c) => c.metrics.captureRatio), true);
 
     const scored = candidates.map((c, i) => {
       let score = 0;
@@ -877,6 +1060,16 @@
           [0.5, rMaxDD[i]],
         ]);
         const hasLowVol = isNum(rVol[i]) || isNum(rMaxDD[i]);
+        const alphaScore = weightedAvailable([
+          [0.55, rInfo[i]],
+          [0.45, rAlpha[i]],
+        ]);
+        const hasAlpha = isNum(rInfo[i]) || isNum(rAlpha[i]);
+        const calmarScore = weightedAvailable([
+          [0.5, rCalmar[i]],
+          [0.5, rMartin[i]],
+        ]);
+        const hasCalmar = isNum(rCalmar[i]) || isNum(rMartin[i]);
         score = weightedAvailable([
           [w.rollBeat || 0, hasRoll ? rollScore : NaN],
           [w.downCap || 0, rDownCap[i]],
@@ -884,6 +1077,9 @@
           [w.ter || 0, rTer[i]],
           [w.trail3Y || 0, hasTrail ? trailScore : NaN],
           [w.lowVol || 0, hasLowVol ? lowVolScore : NaN],
+          [w.infoAlpha || 0, hasAlpha ? alphaScore : NaN],
+          [w.calmarMartin || 0, hasCalmar ? calmarScore : NaN],
+          [w.captureRatio || 0, rCapRatio[i]],
         ]);
       } else {
         score = weightedAvailable([
@@ -1036,10 +1232,21 @@
         totalExitLoadPaid += load;
 
         let effectiveGain = gross - load - cost;
-        // Note on Debt LTCG holding period: pre-Apr 2023 debt sold >= 23 Jul 2024 uses 24m (Budget 2024); pre-Jul 2024 used 36m
-        const debtLtcgMonths =
-          taxRegime === 'historical' && buyDate < '2023-04-01' && sellDate >= '2024-07-23' ? 24 : 36;
-        let isLongTerm = lot.taxClass === 'debt' ? heldMonths >= debtLtcgMonths : heldMonths >= 12;
+        // Debt holding period under Sec 50AA (Finance Act 2023) & Budget 2024:
+        // Debt bought on/after 1 Apr 2023 is ALWAYS deemed short-term (gains at slab, losses STCL).
+        // Pre-Apr 2023 debt sold >= 23 Jul 2024 uses 24m (12.5% under historical rules); earlier used 36m.
+        let isLongTerm;
+        if (lot.taxClass === 'debt') {
+          if (buyDate >= '2023-04-01') {
+            isLongTerm = false;
+          } else {
+            const debtLtcgMonths =
+              taxRegime === 'historical' && sellDate >= '2024-07-23' ? 24 : 36;
+            isLongTerm = heldMonths >= debtLtcgMonths;
+          }
+        } else {
+          isLongTerm = heldMonths >= 12;
+        }
         let tax = 0;
 
         if (applyTaxes) {
@@ -1426,7 +1633,7 @@
     const indexFunds = catFunds.filter((f) => f.isIndex);
     // Realistic net-of-cost Investable Direct Index baseline (deducts realistic TER + tracking difference from raw TRI)
     const earliestNeeded = Math.min(n - 1, lookbackMonths);
-    const indexFund = buildInvestableIndexFund(bench, catMeta, indexFunds, earliestNeeded, n - 1);
+    const indexFund = buildInvestableIndexFund(bench, catMeta, indexFunds, earliestNeeded, n - 1, dates);
 
     // Valid cohort start indices: need `lookbackMonths` prior history and `hMonths` forward horizon
     const startIndices = [];
@@ -1584,15 +1791,22 @@
       };
     });
 
-    // Signal Predictive Power Matrix (Spearman Rank IC across all start dates)
+    // Signal Predictive Power Matrix (Spearman Rank IC across all start dates — 14 empirical signals)
     const signalDefs = [
       { id: 'trail1Y', label: 'Trailing 1Y Return', higherGood: true, get: (m) => m.trail1Y },
       { id: 'trail3Y', label: 'Trailing 3Y Return', higherGood: true, get: (m) => m.trail3Y },
       { id: 'rollBeat', label: 'Rolling 3Y Beat Rate', higherGood: true, get: (m) => (m.roll3Y ? m.roll3Y.beatRatePct : NaN) },
       { id: 'downCap', label: 'Low Downside Capture', higherGood: false, get: (m) => (isNum(m.downsideCapture) ? -m.downsideCapture : NaN) },
+      { id: 'captureRatio', label: 'Capture Ratio (Up/Down)', higherGood: true, get: (m) => m.captureRatio },
+      { id: 'sharpe', label: 'Sharpe Ratio', higherGood: true, get: (m) => m.sharpe },
       { id: 'sortino', label: 'Sortino Ratio', higherGood: true, get: (m) => m.sortino },
+      { id: 'calmar', label: 'Calmar Ratio', higherGood: true, get: (m) => m.calmar },
+      { id: 'martin', label: 'Martin Ratio (UPI)', higherGood: true, get: (m) => m.martinRatio },
+      { id: 'omega', label: 'Omega Ratio', higherGood: true, get: (m) => m.omegaRatio },
+      { id: 'infoRatio', label: 'Information Ratio', higherGood: true, get: (m) => m.infoRatio },
+      { id: 'jensenAlpha', label: "Jensen's Alpha", higherGood: true, get: (m) => m.jensenAlpha },
       { id: 'lowVol', label: 'Low Volatility', higherGood: false, get: (m) => (isNum(m.annVol) ? -m.annVol : NaN) },
-      { id: 'lowTer', label: 'Low Expense Ratio (TER)', higherGood: false, get: (m) => -m.ter },
+      { id: 'lowTer', label: 'Low Base Fee (BER)', higherGood: false, get: (m) => -(isNum(m.feeForRank) ? m.feeForRank : m.ter) },
       { id: 'mom12', label: '12M-1M Momentum', higherGood: true, get: (m) => m.mom12Skip1 },
     ];
 
@@ -1723,7 +1937,7 @@
 
     // 2. Buy-and-Hold simulation of chosen fund vs realistic Investable Direct Index
     const catIndexFunds = dataset.funds.filter((f) => f.category === fund.category && f.isIndex);
-    const indexFund = buildInvestableIndexFund(bench, catMeta, catIndexFunds, entryIdx, endIdx);
+    const indexFund = buildInvestableIndexFund(bench, catMeta, catIndexFunds, entryIdx, endIdx, dates);
 
     const steps = endIdx - entryIdx + 1;
     const holdSchedule = Array.from({ length: steps }, () => [fund]);
@@ -2541,21 +2755,25 @@
       const bench = dataset.benchmarks[catMeta.benchmarkId];
       const metrics = computeFundMetrics(f, bench.navs, dates, lastIdx);
 
-      // Normalized Rs 1,00,000 curve over common window
+      // Normalized Rs 1,00,000 curve & underwater drawdown curve over common window
       const growthCurve = [];
+      const drawdownCurve = [];
       const commonRets = [];
       if (commonMonths >= 6 && isNum(f.navs[startIdx])) {
         const baseNav = f.navs[startIdx];
+        let pk = baseNav;
         for (let i = startIdx; i <= endIdx; i++) {
           if (isNum(f.navs[i])) {
+            if (f.navs[i] > pk) pk = f.navs[i];
             growthCurve.push({ date: dates[i], value: 100000 * (f.navs[i] / baseNav) });
+            drawdownCurve.push({ date: dates[i], value: f.navs[i] / pk - 1 });
           }
           if (i > startIdx && isNum(f.navs[i]) && isNum(f.navs[i - 1])) {
             commonRets.push(f.navs[i] / f.navs[i - 1] - 1);
           }
         }
       }
-      return { fund: f, metrics, benchmarkName: bench.name, growthCurve, commonRets };
+      return { fund: f, metrics, benchmarkName: bench.name, growthCurve, drawdownCurve, commonRets };
     });
 
     // Pairwise monthly return correlation matrix (return-based overlap proxy)
@@ -2666,7 +2884,7 @@
       if (!benchByCat.has(catMeta.id)) {
         const rawB = dataset.benchmarks[catMeta.benchmarkId];
         const catIdxFunds = dataset.funds.filter((f) => f.category === catMeta.id && f.isIndex);
-        benchByCat.set(catMeta.id, buildInvestableIndexFund(rawB, catMeta, catIdxFunds, startIdx, endIdx));
+        benchByCat.set(catMeta.id, buildInvestableIndexFund(rawB, catMeta, catIdxFunds, startIdx, endIdx, dates));
       }
       benchLegs.push({ fund: benchByCat.get(catMeta.id), weight: h.weight });
     }
@@ -2780,6 +2998,18 @@
       });
     }
 
+    let basketMetrics = null;
+    if (endIdx - startIdx >= 12) {
+      const n500 = dataset.benchmarks.NIFTY500_TRI || Object.values(dataset.benchmarks)[0];
+      const debtW = normHoldings.reduce((s, h) => s + (h.fund.taxClass === 'debt' ? h.weight : 0), 0);
+      basketMetrics = computeFundMetrics(
+        { code: 'BASKET', name: 'Basket', category: 'Flexi Cap', taxClass: debtW > 0.5 ? 'debt' : 'equity', isIndex: false, status: 'active', ter: 0, ber: 0, terVerified: true, navs: basketNavs },
+        benchNavs && isNum(benchNavs[endIdx]) ? benchNavs : n500.navs,
+        dates,
+        endIdx
+      );
+    }
+
     return {
       startDate: dates[startIdx],
       endDate: dates[endIdx],
@@ -2794,6 +3024,7 @@
       })),
       basketSim,
       benchSim,
+      basketMetrics,
       weightedStandaloneDD,
       diversificationBenefitDD: basketSim.maxDD - weightedStandaloneDD, // positive = basket fell less than parts
       crashScorecard,
@@ -2952,6 +3183,576 @@
     };
   }
 
+  // ---------- v3.0 Helpers: Rolling Series, Rolling SIP XIRR, Drawdown Series, Peer Percentiles ----------
+  function computeRollingSeries(navs, benchNavs, dates, winMonths, asOfIdx) {
+    const endCap = isNum(asOfIdx) ? Math.min(asOfIdx, navs.length - 1) : navs.length - 1;
+    const { first, last } = validBounds(navs, endCap);
+    const out = [];
+    if (first === -1 || last - first < winMonths) return out;
+    for (let i = first + winMonths; i <= last; i++) {
+      const fr = cagrFromValues(navs[i - winMonths], navs[i], winMonths);
+      const br = benchNavs ? cagrFromValues(benchNavs[i - winMonths], benchNavs[i], winMonths) : NaN;
+      if (isNum(fr)) out.push({ date: dates[i], fund: fr, bench: isNum(br) ? br : null });
+    }
+    return out;
+  }
+
+  function fastMonthlySipXirr(multiple, nMonths) {
+    // Solve sum_{k=1..n} (1+m)^k = multiple * n for monthly rate m, then annualize (1+m)^12 - 1.
+    if (!isNum(multiple) || multiple <= 0 || nMonths < 6) return NaN;
+    const target = multiple * nMonths;
+    if (Math.abs(multiple - 1) < 1e-6) return 0;
+    let m = Math.pow(multiple, 2 / (nMonths + 1)) - 1;
+    m = Math.max(-0.25, Math.min(0.25, m));
+    for (let iter = 0; iter < 30; iter++) {
+      if (Math.abs(m) < 1e-9) m = 1e-6;
+      const g = Math.pow(1 + m, nMonths);
+      const f = ((1 + m) * (g - 1)) / m - target;
+      const dg = nMonths * Math.pow(1 + m, nMonths - 1);
+      const df = (m * (g - 1 + (1 + m) * dg) - (1 + m) * (g - 1)) / (m * m);
+      if (!isNum(f) || !isNum(df) || Math.abs(df) < 1e-12) break;
+      const next = m - f / df;
+      if (next <= -0.95 || next > 2.0) break;
+      if (Math.abs(next - m) < 1e-9) {
+        m = next;
+        break;
+      }
+      m = next;
+    }
+    return Math.pow(1 + m, 12) - 1;
+  }
+
+  function computeRollingSipStats(navs, benchNavs, dates, winMonths, asOfIdx) {
+    const endCap = isNum(asOfIdx) ? Math.min(asOfIdx, navs.length - 1) : navs.length - 1;
+    const { first, last } = validBounds(navs, endCap);
+    if (first === -1 || last - first < winMonths) return null;
+
+    const fRates = [];
+    const series = [];
+    let beatCnt = 0;
+    let cmpCnt = 0;
+    let negCnt = 0;
+    for (let end = first + winMonths; end <= last; end++) {
+      const start = end - winMonths;
+      const endNav = navs[end];
+      if (!isNum(endNav) || endNav <= 0) continue;
+      let unitsF = 0;
+      let okF = true;
+      for (let k = start; k < end; k++) {
+        if (!isNum(navs[k]) || navs[k] <= 0) { okF = false; break; }
+        unitsF += 1 / navs[k];
+      }
+      if (!okF) continue;
+      const rF = fastMonthlySipXirr((unitsF * endNav) / winMonths, winMonths);
+      if (!isNum(rF)) continue;
+      fRates.push(rF);
+      if (rF < 0) negCnt++;
+
+      let rB = null;
+      if (benchNavs && isNum(benchNavs[end]) && benchNavs[end] > 0) {
+        let unitsB = 0;
+        let okB = true;
+        for (let k = start; k < end; k++) {
+          if (!isNum(benchNavs[k]) || benchNavs[k] <= 0) { okB = false; break; }
+          unitsB += 1 / benchNavs[k];
+        }
+        if (okB) {
+          const calcB = fastMonthlySipXirr((unitsB * benchNavs[end]) / winMonths, winMonths);
+          if (isNum(calcB)) {
+            rB = calcB;
+            cmpCnt++;
+            if (rF >= calcB) beatCnt++;
+          }
+        }
+      }
+      series.push({ date: dates[end], fund: rF, bench: rB });
+    }
+    if (!fRates.length) return null;
+    return {
+      windows: fRates.length,
+      median: median(fRates),
+      min: Math.min(...fRates),
+      max: Math.max(...fRates),
+      p10: percentile(fRates, 10),
+      p25: percentile(fRates, 25),
+      p75: percentile(fRates, 75),
+      p90: percentile(fRates, 90),
+      pctAbove12: (fRates.filter((v) => v >= 0.12).length / fRates.length) * 100,
+      negRatePct: (negCnt / fRates.length) * 100,
+      beatRatePct: cmpCnt ? (beatCnt / cmpCnt) * 100 : NaN,
+      series,
+    };
+  }
+
+  function computeDrawdownSeries(navs, benchNavs, dates, asOfIdx) {
+    const endCap = isNum(asOfIdx) ? Math.min(asOfIdx, navs.length - 1) : navs.length - 1;
+    const { first, last } = validBounds(navs, endCap);
+    if (first === -1 || last <= first) return { fund: [], bench: [] };
+    const fPts = [];
+    const bPts = [];
+    let pkF = navs[first];
+    let pkB = benchNavs && isNum(benchNavs[first]) ? benchNavs[first] : null;
+    for (let i = first; i <= last; i++) {
+      const vf = navs[i];
+      if (isNum(vf) && vf > 0) {
+        if (vf > pkF) pkF = vf;
+        fPts.push({ date: dates[i], value: vf / pkF - 1 });
+      }
+      if (benchNavs && isNum(benchNavs[i]) && benchNavs[i] > 0) {
+        if (pkB === null || benchNavs[i] > pkB) pkB = benchNavs[i];
+        bPts.push({ date: dates[i], value: benchNavs[i] / pkB - 1 });
+      }
+    }
+    return { fund: fPts, bench: bPts };
+  }
+
+  function computePeerPercentiles(targetMetrics, peerMetricsList) {
+    if (!targetMetrics || !Array.isArray(peerMetricsList) || peerMetricsList.length < 2) return {};
+    const specs = [
+      ['feeForRank', false],
+      ['sharpe', true],
+      ['sortino', true],
+      ['calmar', true],
+      ['martinRatio', true],
+      ['omegaRatio', true],
+      ['mSquaredAlpha', true],
+      ['treynor', true],
+      ['jensenAlpha', true],
+      ['infoRatio', true],
+      ['upsideCapture', true],
+      ['downsideCapture', false],
+      ['captureRatio', true],
+      ['battingAvgPct', true],
+      ['maxDD', true],
+      ['fullMaxDD', true],
+      ['ulcerIndex', false],
+      ['painIndex', false],
+      ['cvar95', true],
+      ['annVol', false],
+      ['trackingError', false],
+      ['rSquared', false],
+      ['currentDD', true],
+      ['trail1Y', true],
+      ['trail3Y', true],
+      ['trail5Y', true],
+      ['roll3YBeat', true],
+      ['roll3YMedian', true],
+      ['roll3YMin', true],
+      ['roll5YBeat', true],
+      ['roll5YMedian', true],
+    ];
+    const readVal = (m, key) => {
+      if (key === 'roll3YBeat') return m.roll3Y ? m.roll3Y.beatRatePct : NaN;
+      if (key === 'roll3YMedian') return m.roll3Y ? m.roll3Y.median : NaN;
+      if (key === 'roll3YMin') return m.roll3Y ? m.roll3Y.min : NaN;
+      if (key === 'roll5YBeat') return m.roll5Y ? m.roll5Y.beatRatePct : NaN;
+      if (key === 'roll5YMedian') return m.roll5Y ? m.roll5Y.median : NaN;
+      return m[key];
+    };
+    const out = {};
+    for (const [key, higherIsBetter] of specs) {
+      const tv = readVal(targetMetrics, key);
+      if (!isNum(tv)) { out[key] = null; continue; }
+      const vals = peerMetricsList.map((m) => readVal(m, key)).filter(isNum);
+      if (vals.length < 2) { out[key] = null; continue; }
+      let worse = 0;
+      let equal = 0;
+      for (const v of vals) {
+        if (Math.abs(v - tv) < 1e-10) equal++;
+        else if (higherIsBetter ? v < tv : v > tv) worse++;
+      }
+      out[key] = Math.max(0, Math.min(100, Math.round(((worse + 0.5 * Math.max(0, equal - 1)) / (vals.length - 1)) * 100)));
+    }
+    return out;
+  }
+
+  // ---------- v3.0 Module: Regular vs. Direct Commission Drag Calculator ----------
+  function simulateRegularVsDirect(options) {
+    const {
+      mode = 'sip',
+      amount = 15000,
+      stepUpPct = 10,
+      horizonYears = 15,
+      grossCagrPct = 13.0,
+      directTerPct = 0.65,
+      regularTerPct = 1.65,
+    } = options || {};
+
+    const years = Math.max(1, Math.min(35, Math.round(horizonYears)));
+    const months = years * 12;
+    const rDirAnn = Math.max(-0.05, (grossCagrPct - directTerPct) / 100);
+    const rRegAnn = Math.max(-0.05, (grossCagrPct - regularTerPct) / 100);
+    const rDirMo = Math.pow(1 + rDirAnn, 1 / 12) - 1;
+    const rRegMo = Math.pow(1 + rRegAnn, 1 / 12) - 1;
+
+    let invested = 0;
+    let dirVal = 0;
+    let regVal = 0;
+    let feePaidDir = 0;
+    let feePaidReg = 0;
+    const initVal = mode === 'lumpsum' ? amount : 0;
+    const curveDir = [{ date: '2026-01-01', value: initVal }];
+    const curveReg = [{ date: '2026-01-01', value: initVal }];
+    const yearly = [];
+
+    for (let m = 0; m < months; m++) {
+      let c = 0;
+      if (mode === 'lumpsum') c = m === 0 ? amount : 0;
+      else c = stepUpPct > 0 ? amount * Math.pow(1 + stepUpPct / 100, Math.floor(m / 12)) : amount;
+      invested += c;
+      dirVal = (dirVal + c) * (1 + rDirMo);
+      regVal = (regVal + c) * (1 + rRegMo);
+      feePaidDir += dirVal * (directTerPct / 100 / 12);
+      feePaidReg += regVal * (regularTerPct / 100 / 12);
+      if ((m + 1) % 12 === 0) {
+        const yr = (m + 1) / 12;
+        const iso = `${2026 + yr}-01-01`;
+        curveDir.push({ date: iso, value: dirVal });
+        curveReg.push({ date: iso, value: regVal });
+        yearly.push({ year: yr, invested, directVal: dirVal, regularVal: regVal, wealthLost: dirVal - regVal });
+      }
+    }
+    const wealthLost = Math.max(0, dirVal - regVal);
+    const spreadPct = Math.max(0, regularTerPct - directTerPct);
+    const directFeesLost = Math.max(0, feePaidReg - feePaidDir);
+    return {
+      years,
+      spreadPct,
+      invested,
+      directVal: dirVal,
+      regularVal: regVal,
+      wealthLost,
+      directFeesPaid: feePaidDir,
+      regularFeesPaid: feePaidReg,
+      extraCommissionPaid: directFeesLost,
+      lostCompounding: Math.max(0, wealthLost - directFeesLost),
+      pctOfFinalLost: dirVal > 0 ? (wealthLost / dirVal) * 100 : 0,
+      curveDir,
+      curveReg,
+      yearly,
+    };
+  }
+
+  // ---------- v3.0 Module: SWP Sustainability & Indian FIFO Tax Simulator ----------
+  function simulateSWP(options) {
+    const {
+      corpus = 10000000,
+      monthlyWithdrawal = 45000,
+      inflationPct = 6.0,
+      horizonYears = 15,
+      expectedCagrPct = 10.0,
+      taxClass = 'equity',
+      taxSlabPct = 30,
+      applyTaxes = true,
+      historicalNavs = null,
+    } = options || {};
+
+    const years = Math.max(2, Math.min(30, Math.round(horizonYears)));
+    const totalMonths = years * 12;
+    const rMoConst = Math.pow(1 + expectedCagrPct / 100, 1 / 12) - 1;
+    const useHist = Array.isArray(historicalNavs) && historicalNavs.length >= 25;
+
+    function runOnePath(navSeries, startI, nMonths) {
+      let nav = navSeries ? navSeries[startI] : 100;
+      const lots = [{ month: 0, units: corpus / nav, costNav: nav }];
+      const fyLtcg = new Map();
+      let totalWithdrawn = 0;
+      let totalTax = 0;
+      let depletedMonth = null;
+      const curve = [{ date: '2026-01-01', value: corpus }];
+
+      for (let m = 1; m <= nMonths; m++) {
+        nav = navSeries ? navSeries[startI + m] : nav * (1 + rMoConst);
+        const yrIdx = Math.floor((m - 1) / 12);
+        const targetW = inflationPct > 0 ? monthlyWithdrawal * Math.pow(1 + inflationPct / 100, yrIdx) : monthlyWithdrawal;
+        const fy = `FY${yrIdx}`;
+        let remCash = targetW;
+        let cashRaised = 0;
+
+        let swpGuard = 0;
+        while (remCash > 0.5 && lots.length > 0 && swpGuard++ < 12) {
+          const lot = lots[0];
+          const grossLot = lot.units * nav;
+          const gainRatio = nav > lot.costNav ? (nav - lot.costNav) / nav : 0;
+          const held = m - lot.month;
+          let effRate = 0;
+          if (applyTaxes && gainRatio > 0) {
+            if (taxClass === 'debt') effRate = taxSlabPct / 100;
+            else if (held < 12) effRate = STCG_RATE_EQUITY;
+            else {
+              const used = fyLtcg.get(fy) || 0;
+              effRate = used >= LTCG_EXEMPTION_INR ? LTCG_RATE_EQUITY : LTCG_RATE_EQUITY * 0.5;
+            }
+          }
+          const grossNeed = remCash / Math.max(0.5, 1 - gainRatio * effRate);
+          const takeUnits = Math.min(lot.units, grossNeed / nav);
+          const gross = takeUnits * nav;
+          const gain = Math.max(0, gross - takeUnits * lot.costNav);
+          let tax = 0;
+          if (applyTaxes && gain > 0) {
+            if (taxClass === 'debt') tax = gain * (taxSlabPct / 100);
+            else if (held < 12) tax = gain * STCG_RATE_EQUITY;
+            else {
+              const used = fyLtcg.get(fy) || 0;
+              const remEx = Math.max(0, LTCG_EXEMPTION_INR - used);
+              const taxable = Math.max(0, gain - remEx);
+              fyLtcg.set(fy, used + gain);
+              tax = taxable * LTCG_RATE_EQUITY;
+            }
+          }
+          totalTax += tax;
+          const net = gross - tax;
+          cashRaised += net;
+          remCash -= net;
+          lot.units -= takeUnits;
+          if (lot.units <= 1e-10) lots.shift();
+        }
+        totalWithdrawn += cashRaised;
+        const bal = lots.reduce((s, l) => s + l.units * nav, 0);
+        if (bal <= 1 && depletedMonth === null) {
+          depletedMonth = m;
+        }
+        if (m % 12 === 0 || m === nMonths) {
+          curve.push({ date: `${2026 + Math.ceil(m / 12)}-01-01`, value: Math.max(0, bal) });
+        }
+      }
+      const ending = lots.reduce((s, l) => s + l.units * nav, 0);
+      return { ending: Math.max(0, ending), totalWithdrawn, totalTax, survived: depletedMonth === null, depletedMonth, curve };
+    }
+
+    const withdrawalRatePct = corpus > 0 ? ((monthlyWithdrawal * 12) / corpus) * 100 : 0;
+    if (!useHist) {
+      const p = runOnePath(null, 0, totalMonths);
+      return {
+        mode: 'constant',
+        yearsSimulated: years,
+        withdrawalRatePct,
+        cohorts: 1,
+        survivalRatePct: p.survived ? 100 : 0,
+        medianEnding: p.ending,
+        worstEnding: p.ending,
+        bestEnding: p.ending,
+        medianWithdrawn: p.totalWithdrawn,
+        medianTax: p.totalTax,
+        depletedMonth: p.depletedMonth,
+        medianCurve: p.curve,
+      };
+    }
+
+    const effYears = Math.max(2, Math.min(years, Math.floor((historicalNavs.length - 1) / 12)));
+    const effMonths = effYears * 12;
+    const runs = [];
+    for (let s = 0; s + effMonths < historicalNavs.length; s += 3) {
+      runs.push(runOnePath(historicalNavs, s, effMonths));
+    }
+    if (!runs.length) runs.push(runOnePath(historicalNavs, 0, effMonths));
+    const endings = runs.map((r) => r.ending);
+    const survived = runs.filter((r) => r.survived).length;
+    const sortedByEnd = runs.slice().sort((a, b) => a.ending - b.ending);
+    const medRun = sortedByEnd[Math.floor(sortedByEnd.length / 2)];
+    const worstRun = sortedByEnd[0];
+    return {
+      mode: 'historical',
+      yearsSimulated: effYears,
+      withdrawalRatePct,
+      cohorts: runs.length,
+      survivalRatePct: (survived / runs.length) * 100,
+      medianEnding: median(endings),
+      worstEnding: worstRun.ending,
+      bestEnding: sortedByEnd[sortedByEnd.length - 1].ending,
+      medianWithdrawn: median(runs.map((r) => r.totalWithdrawn)),
+      medianTax: median(runs.map((r) => r.totalTax)),
+      depletedMonth: worstRun.depletedMonth,
+      medianCurve: medRun.curve,
+      worstCurve: worstRun.curve,
+    };
+  }
+
+  // ---------- v3.0 Module: Whole-Portfolio X-Ray & Diagnostic Health Check ----------
+  function analyzePortfolioXRay(dataset, holdings, options) {
+    const { totalValueInr = 1000000 } = options || {};
+    const dates = dataset.dates;
+    const lastIdx = dates.length - 1;
+    const valid = (holdings || [])
+      .map((h) => ({ fund: dataset.funds.find((f) => f.code === h.code), weight: Math.max(0, Number(h.weightPct) || 0) }))
+      .filter((h) => h.fund && h.weight > 0)
+      .slice(0, 8);
+    if (!valid.length) throw new Error('Add at least one valid fund with positive weight or amount.');
+
+    const wSum = valid.reduce((s, h) => s + h.weight, 0);
+    const items = valid.map((h) => {
+      const f = h.fund;
+      const cm = dataset.categories.find((c) => c.id === f.category) || dataset.categories[0];
+      const bench = dataset.benchmarks[cm.benchmarkId];
+      const m = computeFundMetrics(f, bench.navs, dates, lastIdx);
+      return { fund: f, weight: h.weight / wSum, weightPct: (h.weight / wSum) * 100, amountInr: totalValueInr * (h.weight / wSum), metrics: m };
+    });
+
+    // Weighted fee, Regular-vs-Direct savings & AUM
+    let wBer = 0; let wBerDen = 0;
+    let wTer = 0; let wTerDen = 0;
+    let wSpread = 0; let wSpreadDen = 0;
+    let wAum = 0; let wAumDen = 0;
+    const catMap = new Map();
+    const amcMap = new Map();
+    const taxMap = { equity: 0, debt: 0 };
+
+    for (const it of items) {
+      const m = it.metrics;
+      const f = it.fund;
+      if (m && isNum(m.feeForRank)) { wBer += it.weight * m.feeForRank; wBerDen += it.weight; }
+      if (f.terVerified !== false && isNum(f.ter)) { wTer += it.weight * f.ter; wTerDen += it.weight; }
+      if (m && isNum(m.commissionSpread)) { wSpread += it.weight * m.commissionSpread; wSpreadDen += it.weight; }
+      if (f.aumCr > 0) { wAum += it.weight * f.aumCr; wAumDen += it.weight; }
+      catMap.set(f.category, (catMap.get(f.category) || 0) + it.weightPct);
+      amcMap.set(f.amc || 'Other', (amcMap.get(f.amc || 'Other') || 0) + it.weightPct);
+      if (f.taxClass === 'debt') taxMap.debt += it.weightPct;
+      else taxMap.equity += it.weightPct;
+    }
+    const weightedBer = wBerDen > 0 ? wBer / wBerDen : NaN;
+    const weightedTer = wTerDen > 0 ? wTer / wTerDen : NaN;
+    const weightedSpread = wSpreadDen > 0 ? wSpread / wSpreadDen : NaN;
+    const annualCommissionSavedInr = isNum(weightedSpread) ? totalValueInr * (weightedSpread / 100) : NaN;
+
+    // Pairwise monthly return correlation & blended portfolio risk metrics over common window
+    const n = items.length;
+    const corrMatrix = Array.from({ length: n }, () => new Array(n).fill(1.0));
+    const highPairs = [];
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const rA = []; const rB = [];
+        for (let k = 1; k <= lastIdx; k++) {
+          const a0 = items[i].fund.navs[k - 1]; const a1 = items[i].fund.navs[k];
+          const b0 = items[j].fund.navs[k - 1]; const b1 = items[j].fund.navs[k];
+          if (isNum(a0) && isNum(a1) && isNum(b0) && isNum(b1) && a0 > 0 && b0 > 0) {
+            rA.push(a1 / a0 - 1); rB.push(b1 / b0 - 1);
+          }
+        }
+        const c = pearsonCorrelation(rA, rB);
+        corrMatrix[i][j] = c;
+        corrMatrix[j][i] = c;
+        if (isNum(c) && c >= 0.90) highPairs.push({ a: items[i].fund.name, b: items[j].fund.name, corr: c });
+      }
+    }
+
+    // Build blended unitized NAV across common window
+    let startIdx = 0;
+    let endIdx = lastIdx;
+    for (const it of items) {
+      const b = validBounds(it.fund.navs, lastIdx);
+      if (b.first > startIdx) startIdx = b.first;
+      if (b.last >= 0 && b.last < endIdx) endIdx = b.last;
+    }
+    const blendedNavs = new Array(dates.length).fill(null);
+    let portMetrics = null;
+    let diversificationRatio = NaN;
+    let effectiveBets = NaN;
+    if (endIdx - startIdx >= 12) {
+      blendedNavs[startIdx] = 100;
+      for (let i = startIdx + 1; i <= endIdx; i++) {
+        let r = 0;
+        for (const it of items) {
+          const p0 = it.fund.navs[i - 1]; const p1 = it.fund.navs[i];
+          if (isNum(p0) && isNum(p1) && p0 > 0) r += it.weight * (p1 / p0 - 1);
+        }
+        blendedNavs[i] = blendedNavs[i - 1] * (1 + r);
+      }
+      const n500 = dataset.benchmarks.NIFTY500_TRI || Object.values(dataset.benchmarks)[0];
+      portMetrics = computeFundMetrics(
+        { code: 'PORT', name: 'Portfolio', category: 'Flexi Cap', taxClass: taxMap.debt > 50 ? 'debt' : 'equity', isIndex: false, status: 'active', ter: isNum(weightedTer) ? weightedTer : 0, ber: weightedBer, terVerified: wBerDen > 0, navs: blendedNavs },
+        n500.navs,
+        dates,
+        endIdx
+      );
+      if (portMetrics && isNum(portMetrics.annVol) && portMetrics.annVol > 1e-6) {
+        let wVol = 0;
+        for (const it of items) {
+          const rs = Math.max(startIdx, endIdx - 60);
+          const rets = monthlyReturns(it.fund.navs, rs, endIdx);
+          if (rets.length >= 2) wVol += it.weight * stddev(rets, true) * Math.sqrt(12);
+        }
+        diversificationRatio = wVol / portMetrics.annVol;
+        // Effective number of independent bets via correlation-weighted HHI
+        let corrDen = 0;
+        for (let i = 0; i < n; i++) {
+          for (let j = 0; j < n; j++) {
+            const c = i === j ? 1 : (isNum(corrMatrix[i][j]) ? Math.max(0, corrMatrix[i][j]) : 0.8);
+            corrDen += items[i].weight * items[j].weight * c;
+          }
+        }
+        effectiveBets = corrDen > 0 ? 1 / corrDen : 1;
+      }
+    }
+
+    // Diagnostic issues & 0-100 Health Score
+    const issues = [];
+    let score = 100;
+    const closets = items.filter((it) => it.metrics && it.metrics.isClosetIndexer);
+    if (closets.length) {
+      score -= Math.min(20, closets.length * 10);
+      issues.push({ severity: 'warn', title: `${closets.length} Closet Indexer${closets.length > 1 ? 's' : ''} detected`, detail: `${closets.map((x) => x.fund.name).join(', ')} mirror the index while charging active fees — consider a low-cost Direct Index fund.` });
+    }
+    const credits = items.filter((it) => it.metrics && it.metrics.creditEvents && it.metrics.creditEvents.length);
+    if (credits.length) {
+      score -= 15;
+      issues.push({ severity: 'danger', title: `${credits.length} fund${credits.length > 1 ? 's' : ''} had a past debt credit write-down`, detail: `${credits.map((x) => x.fund.name).join(', ')} experienced a single-month drop ≤ −3%. Verify current AAA/Sovereign quality.` });
+    }
+    const bloated = items.filter((it) => it.metrics && it.metrics.aumCapacityFlag === 'High AUM Capacity Risk');
+    if (bloated.length) {
+      score -= 8;
+      issues.push({ severity: 'info', title: `${bloated.length} mega-AUM Mid/Small Cap holding${bloated.length > 1 ? 's' : ''}`, detail: `${bloated.map((x) => x.fund.name).join(', ')} — very large AUM can reduce agility in smaller stocks.` });
+    }
+    const dead = items.filter((it) => it.fund.status !== 'active');
+    if (dead.length) {
+      score -= 20;
+      issues.push({ severity: 'danger', title: `${dead.length} closed/merged scheme${dead.length > 1 ? 's' : ''}`, detail: `${dead.map((x) => x.fund.name).join(', ')} is no longer updating in AMFI.` });
+    }
+    if (highPairs.length) {
+      score -= Math.min(18, highPairs.length * 6);
+      const topP = highPairs[0];
+      issues.push({ severity: 'warn', title: `${highPairs.length} high-overlap fund pair${highPairs.length > 1 ? 's' : ''} (≥90% corr.)`, detail: `Highest: ${topP.a} & ${topP.b} (${Math.round(topP.corr * 100)}% monthly correlation). Consolidating reduces complexity without losing diversification.` });
+    }
+    const topAmc = Array.from(amcMap.entries()).sort((a, b) => b[1] - a[1])[0];
+    if (n >= 2 && topAmc && topAmc[1] > 60) {
+      score -= 8;
+      issues.push({ severity: 'info', title: `High AMC concentration (${Math.round(topAmc[1])}%)`, detail: `${topAmc[0]} accounts for over 60% of your portfolio.` });
+    }
+    if (isNum(weightedBer) && weightedBer > 0.75) {
+      score -= 10;
+      issues.push({ severity: 'warn', title: `Elevated weighted base fee (${weightedBer.toFixed(2)}% BER)`, detail: `Adding a Nifty 50 / Nifty 500 Direct Index core can trim long-term fee drag.` });
+    }
+    if (items.length > 6) {
+      score -= 5;
+      issues.push({ severity: 'info', title: `Over-diversification (${items.length} funds)`, detail: `Most DIY investors achieve full diversification with 3–5 distinct funds.` });
+    }
+    if (!issues.length) {
+      issues.push({ severity: 'ok', title: 'Clean, well-structured portfolio', detail: 'No closet indexers, credit write-downs, bloated holdings, or redundant >90% correlated pairs flagged.' });
+    }
+    score = Math.max(15, Math.min(100, Math.round(score)));
+
+    return {
+      healthScore: score,
+      totalValueInr,
+      commonMonths: Math.max(0, endIdx - startIdx),
+      commonStartDate: endIdx - startIdx >= 12 ? dates[startIdx] : null,
+      items,
+      weightedBer,
+      weightedTer,
+      weightedSpread,
+      annualCommissionSavedInr,
+      weightedAumCr: wAumDen > 0 ? wAum / wAumDen : NaN,
+      categoryBreakdown: Array.from(catMap.entries()).map(([label, pct]) => ({ label, pct })).sort((a, b) => b.pct - a.pct),
+      amcBreakdown: Array.from(amcMap.entries()).map(([label, pct]) => ({ label, pct })).sort((a, b) => b.pct - a.pct),
+      taxBreakdown: taxMap,
+      corrMatrix,
+      highPairs,
+      diversificationRatio,
+      effectiveBets,
+      portMetrics,
+      issues,
+    };
+  }
+
   return {
     RISK_FREE_ANNUAL,
     LTCG_EXEMPTION_INR,
@@ -2967,12 +3768,19 @@
     computeXIRR,
     spearmanRankCorrelation,
     computeFundMetrics,
+    computeRollingSeries,
+    computeRollingSipStats,
+    computeDrawdownSeries,
+    computePeerPercentiles,
     analyzeHorizon,
     recommendForGoal,
     solveReverseGoal,
     compareFunds,
     stressTestPortfolio,
     simulateTaxHarvesting,
+    simulateRegularVsDirect,
+    simulateSWP,
+    analyzePortfolioXRay,
     rankCandidates,
     simulatePortfolioPath,
     runWalkForwardBacktest,

@@ -19,21 +19,24 @@ Accuracy Guarantee:
 from __future__ import annotations
 
 import argparse
+import calendar
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import csv
 import hashlib
 import hmac
+import http.client
 import io
 import json
 import os
 import re
 import statistics
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(ROOT_DIR, "data")
@@ -116,6 +119,36 @@ def map_sebi_header_to_category(header: str, scheme_name: str) -> str | None:
     if any(k in h for k in ("liquid fund", "overnight fund", "arbitrage fund")):
         return "Liquid & Arbitrage"
     return None
+
+
+def is_disqualified_scheme_name(name: str, option_text: str = "") -> bool:
+    """
+    Return True for ELSS lock-in funds, institutional/wholesale/unclaimed clones, or IDCW options.
+    Note: preserves 'Super Institutional' plans (e.g. Franklin India Liquid Fund #118577),
+    which are the sole surviving SEBI retail Direct-Growth plan names for several legacy AMCs.
+    """
+    nl = str(name or "").lower()
+    ol = str(option_text or "").lower()
+    disqualified = (
+        "elss",
+        "tax saver",
+        "taxsaver",
+        "wholesale",
+        "unclaimed",
+        "suspended",
+        "segregated",
+        "bonus",
+        "idcw",
+        "dividend",
+        "payout",
+    )
+    if any(term in nl or term in ol for term in disqualified):
+        return True
+    # Exclude legacy Institutional-only clones, EXCEPT 'Super Institutional' surviving retail plans
+    if "institutional" in nl or "institutional" in ol:
+        if "super institutional" not in nl and "super-institutional" not in nl and "super institutional" not in ol:
+            return True
+    return False
 
 
 def parse_navall_text(raw_text: str) -> dict[str, dict]:
@@ -202,21 +235,7 @@ def parse_navall_text(raw_text: str) -> dict[str, dict]:
         is_growth = ("growth" in ol) if ol else ("growth" in nl)
         if not (is_direct and is_growth):
             continue
-        bad_terms = (
-            "idcw",
-            "dividend",
-            "bonus",
-            "payout",
-            "segregated",
-            "unclaimed",
-            "institutional",
-            "wholesale",
-            "suspended",
-            "elss",
-            "tax saver",
-            "taxsaver",
-        )
-        if any(bad in nl or bad in ol for bad in bad_terms):
+        if is_disqualified_scheme_name(name, opt_val):
             continue
 
         try:
@@ -516,7 +535,9 @@ def http_get_text(url: str, retries: int = 3, timeout: int = 25) -> str:
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return resp.read().decode("utf-8", errors="replace")
-        except (urllib.error.URLError, TimeoutError):
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.IncompleteRead, http.client.HTTPException) as exc:
+            if isinstance(exc, urllib.error.HTTPError) and exc.code in (400, 404, 410):
+                raise
             if attempt == retries - 1:
                 raise
             time.sleep(1.5 * (attempt + 1))
@@ -686,13 +707,14 @@ def build_monthly_grid(start_ym: str, end_ym: str) -> list[str]:
     return out
 
 
-def fetch_mfapi_scheme(code: str) -> tuple[dict[str, float], str]:
-    raw = json.loads(http_get_text(f"{MFAPI_BASE_URL}/{code}"))
+def fetch_mfapi_scheme_daily(code: str) -> tuple[list[tuple[str, float]], str]:
+    """Fetch full ascending daily [(YYYY-MM-DD, nav), ...] series and ISIN from api.mfapi.in."""
+    raw = json.loads(http_get_text(f"{MFAPI_BASE_URL}/{code}", retries=2, timeout=18))
     meta = raw.get("meta", {}) or {}
     isin = str(meta.get("isin_growth") or meta.get("isin") or "").strip()
     if len(isin) < 10 or isin == "-":
         isin = ""
-    monthly: dict[str, tuple[str, float]] = {}
+    by_date: dict[str, float] = {}
     for row in raw.get("data", []):
         try:
             nav = float(row.get("nav", ""))
@@ -701,10 +723,185 @@ def fetch_mfapi_scheme(code: str) -> tuple[dict[str, float], str]:
             dt = datetime.strptime(row.get("date", ""), "%d-%m-%Y").strftime("%Y-%m-%d")
         except ValueError:
             continue
-        ym = dt[:7]
-        if ym not in monthly or dt > monthly[ym][0]:
-            monthly[ym] = (dt, nav)
-    return {ym: v[1] for ym, v in monthly.items()}, isin
+        by_date[dt] = nav
+    daily = sorted(by_date.items(), key=lambda x: x[0])
+    return daily, isin
+
+
+def daily_to_monthly(daily: list[tuple[str, float]]) -> dict[str, float]:
+    """Collapse ascending daily [(YYYY-MM-DD, nav)] pairs to month-end closing NAVs."""
+    monthly: dict[str, float] = {}
+    for dt, nav in daily:
+        monthly[dt[:7]] = round(nav, 4)
+    return monthly
+
+
+def _lookup_nav_on_or_before(daily: list[tuple[str, float]], target_iso: str) -> float | None:
+    """Binary-search ascending daily rows for the latest NAV on or before target_iso."""
+    if not daily:
+        return None
+    lo, hi = 0, len(daily) - 1
+    ans = -1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if daily[mid][0] <= target_iso:
+            ans = mid
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return daily[ans][1] if ans >= 0 else None
+
+
+def _compute_daily_drawdown(daily: list[tuple[str, float]]) -> tuple[float | None, str, str]:
+    """Return (max_dd_fraction, peak_date, trough_date) over an ascending daily NAV list."""
+    if len(daily) < 2:
+        return None, "", ""
+    peak = daily[0][1]
+    peak_dt = daily[0][0]
+    max_dd = 0.0
+    best_peak_dt = peak_dt
+    trough_dt = peak_dt
+    for dt, nav in daily:
+        if nav <= 0:
+            continue
+        if nav >= peak:
+            peak = nav
+            peak_dt = dt
+        else:
+            dd = nav / peak - 1.0
+            if dd < max_dd:
+                max_dd = dd
+                best_peak_dt = peak_dt
+                trough_dt = dt
+    return round(max_dd, 4), best_peak_dt, trough_dt
+
+
+def _scrub_daily_series(daily: list[tuple[str, float]], category: str) -> list[tuple[str, float]]:
+    """Backwards-rescale permanent >=5x face-value splits and drop isolated single-day corrupted ticks."""
+    if len(daily) < 3:
+        return daily
+    is_stable = category in ("Liquid & Arbitrage", "Short Duration Debt")
+    max_jump = 0.15 if is_stable else 0.45
+    dts = [d for d, _ in daily]
+    vals = [v for _, v in daily]
+    adj = [0.0] * len(vals)
+    adj[-1] = vals[-1]
+    scale = 1.0
+    for i in range(len(vals) - 2, -1, -1):
+        vc = vals[i] * scale
+        vn = adj[i + 1]
+        if vc <= 0:
+            adj[i] = vn
+            continue
+        ratio = vn / vc
+        if ratio > 5.0 or ratio < 0.2:
+            scale *= ratio
+            adj[i] = vals[i] * scale
+        elif abs(ratio - 1.0) > max_jump:
+            adj[i] = vn
+        else:
+            adj[i] = vc
+    return [(d, round(v, 4)) for d, v in zip(dts, adj) if v > 0]
+
+
+def compute_daily_stats(
+    daily: list[tuple[str, float]],
+    category: str,
+    prev_stats: dict | None = None,
+) -> tuple[dict, list[list]]:
+    """
+    Compute compact scalar daily-NAV analytics (~90 bytes in mf-universe.json) from a full
+    ascending daily series without shipping thousands of daily rows to the browser.
+    Returns (stats_dict, recent_daily_compact_pairs_for_tracker).
+    """
+    clean = _scrub_daily_series(daily, category)
+    if not clean:
+        return dict(prev_stats or {}), []
+
+    latest_dt, latest_nav = clean[-1]
+    prev_nav = clean[-2][1] if len(clean) >= 2 else None
+    day_chg = round((latest_nav / prev_nav - 1.0) * 100.0, 3) if prev_nav and prev_nav > 0 else None
+
+    try:
+        ref_d = datetime.strptime(latest_dt, "%Y-%m-%d").date()
+    except ValueError:
+        ref_d = date.today()
+
+    def trail_ret(days_back: int) -> float | None:
+        cutoff = (ref_d - timedelta(days=days_back)).strftime("%Y-%m-%d")
+        base = _lookup_nav_on_or_before(clean, cutoff)
+        if base and base > 0:
+            return round(latest_nav / base - 1.0, 4)
+        return None
+
+    ytd_cutoff = f"{ref_d.year - 1:04d}-12-31"
+    ytd_base = _lookup_nav_on_or_before(clean, ytd_cutoff)
+    ret_ytd = round(latest_nav / ytd_base - 1.0, 4) if ytd_base and ytd_base > 0 else None
+
+    cut_52w = (ref_d - timedelta(days=365)).strftime("%Y-%m-%d")
+    win_52w = [v for dt, v in clean if dt >= cut_52w and v > 0]
+    high_52w = round(max(win_52w), 4) if win_52w else round(latest_nav, 4)
+    low_52w = round(min(win_52w), 4) if win_52w else round(latest_nav, 4)
+    pct_off_52w = round(latest_nav / high_52w - 1.0, 4) if high_52w > 0 else 0.0
+
+    ath_dt, ath_nav = max(clean, key=lambda x: x[1])
+    dd_full, dd_peak_dt, dd_trough_dt = _compute_daily_drawdown(clean)
+
+    cut_5y = (ref_d - timedelta(days=365 * 5 + 1)).strftime("%Y-%m-%d")
+    win_5y = [(dt, v) for dt, v in clean if dt >= cut_5y]
+    dd_5y, _, _ = _compute_daily_drawdown(win_5y) if len(win_5y) >= 20 else (dd_full, dd_peak_dt, dd_trough_dt)
+
+    # Keep prior deeper full-history peak/drawdown if this is an incremental update from a short buffer
+    if prev_stats and len(clean) < 400:
+        old_ath = prev_stats.get("allTimeHigh") or 0
+        if old_ath > ath_nav:
+            ath_nav = old_ath
+            ath_dt = prev_stats.get("allTimeHighDate") or ath_dt
+        cur_dd_vs_ath = round(latest_nav / ath_nav - 1.0, 4) if ath_nav > 0 else 0.0
+        old_dd_full = prev_stats.get("dailyMaxDDFull")
+        if old_dd_full is not None and (dd_full is None or old_dd_full < dd_full):
+            dd_full = old_dd_full
+            dd_trough_dt = prev_stats.get("dailyMaxDDDate") or dd_trough_dt
+        if dd_full is not None and cur_dd_vs_ath < dd_full:
+            dd_full = cur_dd_vs_ath
+            dd_trough_dt = latest_dt
+        old_dd_5y = prev_stats.get("dailyMaxDD5Y")
+        if old_dd_5y is not None and (dd_5y is None or old_dd_5y < dd_5y):
+            dd_5y = old_dd_5y
+        if dd_5y is not None and pct_off_52w < dd_5y:
+            dd_5y = pct_off_52w
+
+    pct_off_ath = round(latest_nav / ath_nav - 1.0, 4) if ath_nav > 0 else 0.0
+
+    stats = {
+        "latestNav": round(latest_nav, 4),
+        "latestNavDate": latest_dt,
+        "prevNav": round(prev_nav, 4) if prev_nav else None,
+        "dayChangePct": day_chg,
+        "ret1W": trail_ret(7),
+        "ret1M": trail_ret(30),
+        "ret3M": trail_ret(91),
+        "ret6M": trail_ret(182),
+        "retYTD": ret_ytd,
+        "high52W": high_52w,
+        "low52W": low_52w,
+        "pctFrom52WHigh": pct_off_52w,
+        "allTimeHigh": round(ath_nav, 4),
+        "allTimeHighDate": ath_dt,
+        "pctFromATH": pct_off_ath,
+        "dailyMaxDD5Y": dd_5y,
+        "dailyMaxDDFull": dd_full,
+        "dailyMaxDDDate": dd_trough_dt,
+        "fullDailyComputed": bool(len(clean) >= 400 or (prev_stats and prev_stats.get("fullDailyComputed"))),
+    }
+    # Retain compact ~275 trading-day rolling buffer (~13 months) for O(1) nightly incremental updates
+    recent = [[dt, round(v, 4)] for dt, v in clean[-275:]]
+    return stats, recent
+
+
+def fetch_mfapi_scheme(code: str) -> tuple[dict[str, float], str]:
+    daily, isin = fetch_mfapi_scheme_daily(code)
+    return daily_to_monthly(daily), isin
 
 
 def fetch_mfapi_monthly_history(code: str) -> dict[str, float]:
@@ -817,7 +1014,12 @@ def parse_bulk_amfi_ter_csv(csv_text: str) -> dict:
     idx_plan = -1
     idx_dir_total = -1
     idx_dir_ber = -1
+    idx_dir_brok = -1
+    idx_dir_tx = -1
+    idx_dir_levy = -1
     idx_dir_parts: list[int] = []
+    idx_reg_total = -1
+    idx_reg_ber = -1
     idx_generic_total = -1
     idx_generic_ber = -1
     idx_generic_parts: list[int] = []
@@ -841,9 +1043,23 @@ def parse_bulk_amfi_ter_csv(csv_text: str) -> dict:
                     elif "base" in col or re.search(r"\bber\b", col):
                         idx_dir_ber = i
                         idx_dir_parts.append(i)
-                    elif any(k in col for k in ("brokerage", "transaction", "statutory", "gst", "additional")):
+                    elif "brokerage" in col:
+                        idx_dir_brok = i
                         idx_dir_parts.append(i)
-                elif "regular" not in col:
+                    elif "transaction" in col:
+                        idx_dir_tx = i
+                        idx_dir_parts.append(i)
+                    elif any(k in col for k in ("statutory", "gst", "lev")):
+                        idx_dir_levy = i
+                        idx_dir_parts.append(i)
+                    elif "additional" in col:
+                        idx_dir_parts.append(i)
+                elif "regular" in col:
+                    if ("total" in col and ("ter" in col or "expense" in col)) or col.strip() in ("regular ter", "regular plan ter"):
+                        idx_reg_total = i
+                    elif "base" in col or re.search(r"\bber\b", col):
+                        idx_reg_ber = i
+                else:
                     if "total ter" in col or col.strip() in ("ter", "total expense ratio"):
                         idx_generic_total = i
                     elif "base ter" in col or "base expense" in col or re.search(r"\bber\b", col):
@@ -854,7 +1070,7 @@ def parse_bulk_amfi_ter_csv(csv_text: str) -> dict:
             if idx_name >= 0 and (idx_dir_total >= 0 or idx_dir_parts or idx_generic_total >= 0 or idx_generic_parts):
                 header = cells
                 print(
-                    f"[TER] Detected CSV header ({len(cells)} cols, total_col={idx_dir_total}, ber_col={idx_dir_ber}): {cells[:10]}",
+                    f"[TER] Detected CSV header ({len(cells)} cols, dir_total={idx_dir_total}, dir_ber={idx_dir_ber}, reg_total={idx_reg_total}, brok={idx_dir_brok}, tx={idx_dir_tx}, levy={idx_dir_levy}): {cells[:10]}",
                     flush=True,
                 )
             continue
@@ -899,7 +1115,32 @@ def parse_bulk_amfi_ter_csv(csv_text: str) -> dict:
         ter_val = round(ter_val, 2)
         if ber_val is not None and ber_val > ter_val + 0.02:
             ber_val = None
-        entry = {"ter": ter_val, "ber": ber_val}
+
+        def _read_part(col_idx: int, hi: float = 3.0) -> float | None:
+            if col_idx < 0 or col_idx >= len(cells):
+                return None
+            v = _safe_float(cells[col_idx])
+            return round(v, 3) if (v is not None and 0.0 <= v <= hi) else None
+
+        brok_val = _read_part(idx_dir_brok, 2.0)
+        tx_val = _read_part(idx_dir_tx, 2.0)
+        levy_val = _read_part(idx_dir_levy, 3.0)
+        reg_total = _read_part(idx_reg_total, 4.5)
+        reg_ber = _read_part(idx_reg_ber, 4.0)
+        if reg_total is not None and reg_total < ter_val - 0.02:
+            reg_total = None
+        if reg_ber is not None and ber_val is not None and reg_ber < ber_val - 0.02:
+            reg_ber = None
+
+        entry = {
+            "ter": ter_val,
+            "ber": ber_val,
+            "brokerage": brok_val,
+            "txCost": tx_val,
+            "levies": levy_val,
+            "regTer": round(reg_total, 2) if reg_total is not None else None,
+            "regBer": round(reg_ber, 2) if reg_ber is not None else None,
+        }
 
         key = normalize_scheme_key(cells[idx_name])
         if key:
@@ -1105,6 +1346,8 @@ def build_benchmark_series(bid: str, cat: dict, funds: list[dict], dates: list[s
         # and seamlessly bridge leading/trailing months with proxy returns so nightly runs never go stale.
         series = [100.0]
         official_months_used = 0
+        last_csv_ym = max(official_tri.keys())
+        proxy_from: str | None = None
         for i in range(1, len(dates)):
             ym_prev = dates[i - 1][:7]
             ym_cur = dates[i][:7]
@@ -1113,10 +1356,13 @@ def build_benchmark_series(bid: str, cat: dict, funds: list[dict], dates: list[s
                 official_months_used += 1
             else:
                 r = proxy_return(i)
+                if ym_cur > last_csv_ym and proxy_from is None:
+                    proxy_from = ym_cur
             series.append(round(series[-1] * (1.0 + r), 4))
-        last_csv_ym = max(official_tri.keys())
         print(
-            f"[TRI] Loaded Official NSE TRI for {bid} ({official_months_used} monthly returns from CSV up to {last_csv_ym})",
+            f"[TRI] Loaded Official NSE TRI for {bid} ({official_months_used} monthly returns from CSV up to {last_csv_ym}"
+            + (f", bridged via index proxy from {proxy_from}" if proxy_from else "")
+            + ")",
             flush=True,
         )
         return {
@@ -1125,6 +1371,7 @@ def build_benchmark_series(bid: str, cat: dict, funds: list[dict], dates: list[s
             "category": cat["id"],
             "source": "official_nse_tri",
             "csvThrough": last_csv_ym,
+            "proxyFrom": proxy_from,
             "navs": series,
         }
 
@@ -1140,24 +1387,89 @@ def build_benchmark_series(bid: str, cat: dict, funds: list[dict], dates: list[s
     }
 
 
-def is_disqualified_scheme_name(name: str) -> bool:
-    """Return True for ELSS lock-in funds, institutional/wholesale/unclaimed clones, or IDCW options."""
-    nl = str(name or "").lower()
-    disqualified = (
-        "elss",
-        "tax saver",
-        "taxsaver",
-        "institutional",
-        "wholesale",
-        "unclaimed",
-        "suspended",
-        "segregated",
-        "bonus",
-        "idcw",
-        "dividend",
-        "payout",
-    )
-    return any(term in nl for term in disqualified)
+def update_rolling_history(hist: dict | None, ym: str, val: float, max_items: int = 18) -> dict[str, float]:
+    out = dict(hist or {})
+    if ym and val is not None and val > 0:
+        out[ym] = round(float(val), 2)
+    keys = sorted(out.keys())
+    if len(keys) > max_items:
+        for k in keys[:-max_items]:
+            del out[k]
+    return out
+
+
+def validate_universe_payload(universe_payload: dict, prev_active_count: int = 0) -> list[str]:
+    """Post-sync data quality gate; returns fatal error strings that abort R2 upload."""
+    errors: list[str] = []
+    funds = universe_payload.get("funds") or []
+    dates = universe_payload.get("dates") or []
+    benchmarks = universe_payload.get("benchmarks") or {}
+    if len(dates) < 24:
+        errors.append(f"Date grid unexpectedly short ({len(dates)} months).")
+    if len(funds) < 10:
+        errors.append(f"Too few funds assembled ({len(funds)}).")
+    active_count = sum(1 for f in funds if f.get("status") == "active")
+    if prev_active_count >= 50 and active_count < int(prev_active_count * 0.75):
+        errors.append(f"Active scheme count dropped sharply: {prev_active_count} -> {active_count} (>25% loss).")
+    for bid, b in benchmarks.items():
+        bnavs = b.get("navs") or []
+        if len(bnavs) != len(dates):
+            errors.append(f"Benchmark {bid} length mismatch ({len(bnavs)} vs {len(dates)}).")
+        bad = [v for v in bnavs if v is None or v <= 0 or v != v]
+        if bad:
+            errors.append(f"Benchmark {bid} contains {len(bad)} invalid/non-positive values.")
+    for f in funds:
+        navs = f.get("navs") or []
+        if len(navs) != len(dates):
+            errors.append(f"Fund #{f.get('code')} navs length mismatch.")
+            break
+        is_liq = f.get("category") == "Liquid & Arbitrage"
+        lim = 0.20 if is_liq else 1.50
+        prev_v = None
+        for v in navs:
+            if v is not None and v <= 0:
+                errors.append(f"Fund #{f.get('code')} has non-positive NAV {v}.")
+                break
+            if prev_v and v and abs(v / prev_v - 1.0) > lim:
+                errors.append(f"Fund #{f.get('code')} ({f.get('name')}) has extreme monthly jump {(v/prev_v-1)*100:.1f}%.")
+                break
+            if v is not None:
+                prev_v = v
+    return errors
+
+
+def write_github_step_summary(meta: dict, elapsed_s: float, daily_bf_count: int, added_names: list[str], newly_merged: list[str], fee_hikes: list[str], mgr_changes: list[str], stale_csvs: list[str]) -> None:
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if not summary_path:
+        return
+    lines = [
+        "## FundScope India — Nightly AMFI Sync Summary",
+        "",
+        "| Metric | Value |",
+        "| :--- | :--- |",
+        f"| **Generated At (UTC)** | `{meta.get('generatedAt')}` (elapsed `{elapsed_s:.1f}s`) |",
+        f"| **Latest AMFI NAV Date** | `{meta.get('latestNavDate') or meta.get('endDate')}` {'*(partial month — MTD)*' if meta.get('isPartialFinalMonth') else '*(complete month)*'} |",
+        f"| **Schemes Published** | `{meta.get('schemeCount')}` (`{meta.get('activeCount')}` active, `{meta.get('deadCount')}` closed/merged) |",
+        f"| **TER / BER Verified** | `{meta.get('terVerifiedCount')}/{meta.get('schemeCount')}` TER · `{meta.get('berVerifiedCount')}/{meta.get('schemeCount')}` BER · `{meta.get('regTerVerifiedCount')}/{meta.get('schemeCount')}` Regular TER |",
+        f"| **AUM Verified** | `{meta.get('aumVerifiedCount')}/{meta.get('schemeCount')}` |",
+        f"| **Daily-NAV Stats Coverage** | `{meta.get('dailyStatsCount')}/{meta.get('schemeCount')}` (`+{daily_bf_count}` backfilled this run) |",
+        "",
+    ]
+    if added_names:
+        lines.append(f"- **Newly tracked ({len(added_names)}):** " + ", ".join(added_names[:10]))
+    if newly_merged:
+        lines.append(f"- **Newly marked closed/merged ({len(newly_merged)}):** " + ", ".join(newly_merged[:10]))
+    if fee_hikes:
+        lines.append(f"- **BER fee changes detected ({len(fee_hikes)}):** " + ", ".join(fee_hikes[:10]))
+    if mgr_changes:
+        lines.append(f"- **Fund manager changes detected ({len(mgr_changes)}):** " + ", ".join(mgr_changes[:10]))
+    if stale_csvs:
+        lines.append(f"- **TRI CSVs trailing (>1 mo behind, bridged via index proxy):** " + ", ".join(stale_csvs))
+    try:
+        with open(summary_path, "a", encoding="utf-8") as fp:
+            fp.write("\n".join(lines) + "\n")
+    except OSError:
+        pass
 
 
 def deduplicate_funds(funds: list[dict]) -> list[dict]:
@@ -1203,7 +1515,14 @@ def deduplicate_funds(funds: list[dict]) -> list[dict]:
     return kept
 
 
-def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int = 10) -> int:
+def run_sync(
+    sync_all: bool,
+    local_only: bool,
+    enrich_kuvera: bool,
+    workers: int = 10,
+    backfill_daily_limit: int = 60,
+    force_backfill: bool = False,
+) -> int:
     t0 = time.monotonic()
     with open(DEFAULT_UNIVERSE_PATH, "r", encoding="utf-8") as fp:
         template = json.load(fp)
@@ -1260,32 +1579,62 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
         flush=True,
     )
 
+    prev_active_count = sum(1 for r in tracker.values() if r.get("status", "active") == "active" and len(r.get("monthlyNavs") or {}) >= 12)
+    prev_codes = set(tracker.keys())
+    prev_merged_codes = {c for c, r in tracker.items() if r.get("status", "active") != "active"}
+
     today = date.today()
     today_iso = str(today)
     end_ym = f"{today.year:04d}-{today.month:02d}"
     dates = build_monthly_grid("2013-01", end_ym)
     bulk_ter_index = fetch_bulk_amfi_ter_map() if enrich_kuvera else {}
+    shared_lock = threading.Lock()
     kuvera_errors: list[str] = []
+    daily_bf_used = [0]
 
-    def process_one(code: str) -> tuple[str, dict, bool]:
+    def process_one(code: str) -> tuple[str, dict, bool, bool]:
         info = dict(live_map[code])
+        if info.get("latestDate", "") > today_iso:
+            info["latestDate"] = today_iso
         rec = tracker.get(code, {})
         monthly_navs: dict[str, float] = dict(rec.get("monthlyNavs", {}))
+        prev_daily_stats: dict | None = rec.get("dailyStats") if isinstance(rec.get("dailyStats"), dict) else None
+        recent_daily: list[list] = list(rec.get("recentDaily") or [])
+        backfilled_at = str(rec.get("backfilledAt") or "")
         did_backfill = False
+        did_daily_backfill = False
 
         # Preserve prior known ISIN if NAVAll.txt didn't include one
         if not info.get("isin") and rec.get("isin"):
             info["isin"] = rec["isin"]
 
-        if len(monthly_navs) < 12 or not info.get("isin"):
-            if code in prefetched_histories and len(monthly_navs) < 12:
+        # Only fetch full mfapi.in history if never backfilled before, missing ISIN on first try,
+        # or --force-backfill is requested. Prevents hammering mfapi.in nightly for young <12m schemes!
+        need_hist_backfill = force_backfill or (len(monthly_navs) < 12 and not backfilled_at) or (not info.get("isin") and not backfilled_at)
+        need_daily_backfill = False
+        if not need_hist_backfill and (not prev_daily_stats or not prev_daily_stats.get("fullDailyComputed")):
+            with shared_lock:
+                if daily_bf_used[0] < backfill_daily_limit:
+                    daily_bf_used[0] += 1
+                    need_daily_backfill = True
+
+        fetched_daily: list[tuple[str, float]] = []
+        if need_hist_backfill or need_daily_backfill:
+            if code in prefetched_histories and need_hist_backfill and not need_daily_backfill and len(monthly_navs) < 12:
                 monthly_navs = dict(prefetched_histories[code])
+                backfilled_at = today_iso
             else:
                 try:
-                    fetched_navs, mfapi_isin = fetch_mfapi_scheme(code)
-                    if len(monthly_navs) < 12 and fetched_navs:
-                        monthly_navs = fetched_navs
+                    fetched_daily, mfapi_isin = fetch_mfapi_scheme_daily(code)
+                    if fetched_daily:
+                        fetched_monthly = daily_to_monthly(fetched_daily)
+                        if force_backfill or len(monthly_navs) < len(fetched_monthly):
+                            monthly_navs.update(fetched_monthly)
                         did_backfill = True
+                        did_daily_backfill = True
+                        backfilled_at = today_iso
+                    elif not backfilled_at:
+                        backfilled_at = today_iso
                     if not info.get("isin") and mfapi_isin:
                         info["isin"] = mfapi_isin
                 except Exception as exc:
@@ -1295,14 +1644,32 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
         monthly_navs[ym_latest] = round(info["latestNav"], 4)
         monthly_navs = scrub_monthly_navs(monthly_navs, info["category"])
 
+        # Compute or incrementally update daily-NAV micro-stats (O(1) on normal nightly runs!)
+        if fetched_daily:
+            daily_map = dict(fetched_daily)
+            daily_map[info["latestDate"]] = info["latestNav"]
+            daily_stats, recent_daily = compute_daily_stats(sorted(daily_map.items()), info["category"], prev_daily_stats)
+        else:
+            daily_map = {str(d): float(v) for d, v in recent_daily if isinstance(d, str) and v}
+            daily_map[info["latestDate"]] = info["latestNav"]
+            daily_stats, recent_daily = compute_daily_stats(sorted(daily_map.items()), info["category"], prev_daily_stats)
+
         # Zero-clobber: preserve previously verified TER/BER/AUM/ExitLoad/Manager if upstream fails today,
         # except when upgrading from a pre-v3 Kuvera schema (forces clean re-enrichment).
         kuvera_schema_ver = int(rec.get("kuveraSchemaVersion", 0) or 0)
         stale_kuvera_schema = kuvera_schema_ver < KUVERA_SCHEMA_VERSION
         ter = rec.get("ter", 0.20 if info["isIndex"] else 0.75)
         ber = rec.get("ber", None)
+        brokerage = rec.get("brokerage", None)
+        tx_cost = rec.get("txCost", None)
+        levies = rec.get("levies", None)
+        reg_ter = rec.get("regTer", None)
+        reg_ber = rec.get("regBer", None)
         aum_cr = rec.get("aumCr", 0)
         manager = rec.get("manager", "")
+        prev_manager_stored = str(rec.get("manager", "") or "")
+        manager_since = str(rec.get("managerSince", "") or "")
+        prev_manager = str(rec.get("prevManager", "") or "")
         exit_load_pct = rec.get("exitLoadPct", None)
         exit_load_months = rec.get("exitLoadMonths", None)
         exit_load_note = rec.get("exitLoadNote", "")
@@ -1310,23 +1677,31 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
         ter_as_of = rec.get("terAsOf", "")
         aum_as_of = rec.get("aumAsOf", "")
         last_enriched = rec.get("lastEnriched", "")
+        kuvera_checked_month = str(rec.get("kuveraCheckedMonth", "") or (last_enriched[:7] if last_enriched else ""))
 
-        # 1. Official bulk AMFI TER + SEBI 2026 BER match (ISIN -> exact stem -> AMC-scoped fuzzy token match)
+        # 1. Official bulk AMFI TER + SEBI 2026 BER + Regular Plan + 4-part breakup match
         matched_ter = match_ter_from_index(bulk_ter_index, info["name"], info.get("isin", ""))
         if matched_ter is not None:
             ter = matched_ter["ter"]
             if matched_ter.get("ber") is not None:
                 ber = matched_ter["ber"]
+            if matched_ter.get("brokerage") is not None:
+                brokerage = matched_ter["brokerage"]
+            if matched_ter.get("txCost") is not None:
+                tx_cost = matched_ter["txCost"]
+            if matched_ter.get("levies") is not None:
+                levies = matched_ter["levies"]
+            if matched_ter.get("regTer") is not None:
+                reg_ter = matched_ter["regTer"]
+            if matched_ter.get("regBer") is not None:
+                reg_ber = matched_ter["regBer"]
             ter_verified = True
             ter_as_of = end_ym
 
-        # 2. Kuvera ISIN enrichment for AUM, Exit Load, Fund Manager, and TER fallback
+        # 2. Kuvera ISIN enrichment (at most once per calendar month — stops nightly 404 storms!)
         need_kuvera = (
             stale_kuvera_schema
-            or (not ter_verified)
-            or (aum_cr <= 0)
-            or (not last_enriched)
-            or (last_enriched[:7] != end_ym)
+            or (kuvera_checked_month != end_ym and ((not ter_verified) or (aum_cr <= 0) or (not last_enriched) or (last_enriched[:7] != end_ym)))
         )
         if enrich_kuvera and info.get("isin") and need_kuvera:
             refreshed_aum = False
@@ -1355,13 +1730,37 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
                 if got_any:
                     last_enriched = today_iso
                     kuvera_schema_ver = KUVERA_SCHEMA_VERSION
+                kuvera_checked_month = end_ym
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404:
+                    kuvera_checked_month = end_ym
+                    if stale_kuvera_schema:
+                        kuvera_schema_ver = KUVERA_SCHEMA_VERSION
+                with shared_lock:
+                    if len(kuvera_errors) < 3:
+                        kuvera_errors.append(f"{info['isin']}: {exc}")
             except Exception as exc:
-                if len(kuvera_errors) < 3:
-                    kuvera_errors.append(f"{info['isin']}: {exc}")
+                with shared_lock:
+                    if len(kuvera_errors) < 3:
+                        kuvera_errors.append(f"{info['isin']}: {exc}")
             # Never carry forward a known pre-v2 mis-scaled AUM if re-fetch failed
             if kuvera_schema_ver < 2 and not refreshed_aum:
                 aum_cr = 0
                 aum_as_of = ""
+
+        # Track Fund Manager changes going forward (compare normalized sorted manager names)
+        if manager and prev_manager_stored and not stale_kuvera_schema:
+            norm_new = "; ".join(sorted(p.strip().lower() for p in re.split(r"[;,]", manager) if p.strip()))
+            norm_old = "; ".join(sorted(p.strip().lower() for p in re.split(r"[;,]", prev_manager_stored) if p.strip()))
+            if norm_new and norm_old and norm_new != norm_old:
+                prev_manager = prev_manager_stored
+                manager_since = today_iso
+        elif manager and not manager_since:
+            manager_since = ""
+
+        # Track rolling monthly AUM & BER history inside tracker state (detects inflows & fee hikes!)
+        aum_history = update_rolling_history(rec.get("aumHistory"), end_ym, aum_cr if aum_cr > 0 else 0)
+        ber_history = update_rolling_history(rec.get("berHistory"), end_ym, ber if (ber is not None and ber > 0) else 0)
 
         # Scheme-type exit load defaults when Kuvera did not provide an explicit schedule
         if exit_load_pct is None:
@@ -1392,37 +1791,53 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
             **info,
             "ter": ter,
             "ber": ber,
+            "brokerage": brokerage,
+            "txCost": tx_cost,
+            "levies": levies,
+            "regTer": reg_ter,
+            "regBer": reg_ber,
             "terVerified": ter_verified,
             "terAsOf": ter_as_of,
             "aumCr": aum_cr,
             "aumAsOf": aum_as_of,
+            "aumHistory": aum_history,
+            "berHistory": ber_history,
             "exitLoadPct": exit_load_pct,
             "exitLoadMonths": exit_load_months,
             "exitLoadNote": exit_load_note,
             "manager": manager,
+            "managerSince": manager_since,
+            "prevManager": prev_manager,
             "kuveraSchemaVersion": kuvera_schema_ver,
+            "kuveraCheckedMonth": kuvera_checked_month,
+            "backfilledAt": backfilled_at,
             "lastEnriched": last_enriched,
             "lastSeenInAmfi": today_iso,
             "status": scheme_status,
             "statusNote": status_note,
             "monthlyNavs": monthly_navs,
+            "dailyStats": daily_stats,
+            "recentDaily": recent_daily,
         }
-        return code, updated, did_backfill
+        return code, updated, did_backfill, did_daily_backfill
 
     # Process in parallel batches with incremental R2 checkpoints every 150 schemes
     batch_size = 150
     done_total = 0
     backfilled_total = 0
+    daily_bf_total = 0
     for b_start in range(0, len(selected_codes), batch_size):
         batch = selected_codes[b_start : b_start + batch_size]
         with ThreadPoolExecutor(max_workers=max(1, min(workers, 16))) as pool:
             futs = [pool.submit(process_one, c) for c in batch]
             for fut in as_completed(futs):
-                code, updated, did_bf = fut.result()
+                code, updated, did_bf, did_dbf = fut.result()
                 tracker[code] = updated
                 done_total += 1
                 if did_bf:
                     backfilled_total += 1
+                if did_dbf:
+                    daily_bf_total += 1
                 if done_total % 50 == 0 or done_total == len(selected_codes):
                     elapsed = time.monotonic() - t0
                     print(
@@ -1481,6 +1896,32 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
         if status_val == "active" and (len(dates) - 1 - last_i) >= 2:
             status_val = "merged"
             status_note = f"Last monthly NAV recorded in {dates[last_i][:7]}; preserved as closed/merged."
+        # Compute rolling AUM & BER deltas for published metadata
+        aum_hist = rec.get("aumHistory") or {}
+        aum_keys = sorted(k for k in aum_hist.keys() if k < end_ym and aum_hist[k] > 0)
+        aum_prev = float(aum_hist[aum_keys[0]]) if aum_keys else None
+        aum_cur = float(rec.get("aumCr", 0))
+        aum_chg_pct = round((aum_cur / aum_prev - 1.0) * 100.0, 1) if (aum_prev and aum_prev > 0 and aum_cur > 0) else None
+
+        ber_hist = rec.get("berHistory") or {}
+        ber_keys = sorted(k for k in ber_hist.keys() if k < end_ym and ber_hist[k] > 0)
+        ber_prev = float(ber_hist[ber_keys[-1]]) if ber_keys else None
+        ber_cur = float(rec["ber"]) if rec.get("ber") not in (None, "") else None
+        ber_chg_bps = int(round((ber_cur - ber_prev) * 100)) if (ber_prev is not None and ber_cur is not None) else None
+
+        ds_obj = rec.get("dailyStats") if isinstance(rec.get("dailyStats"), dict) else {}
+        pub_daily = {
+            k: ds_obj.get(k)
+            for k in (
+                "latestNav", "latestNavDate", "dayChangePct",
+                "ret1W", "ret1M", "ret3M", "ret6M", "retYTD",
+                "high52W", "low52W", "pctFrom52WHigh",
+                "allTimeHigh", "pctFromATH",
+                "dailyMaxDD5Y", "dailyMaxDDFull", "dailyMaxDDDate",
+            )
+            if ds_obj.get(k) is not None
+        } if ds_obj else None
+
         funds.append({
             "code": str(code),
             "isin": rec.get("isin", ""),
@@ -1494,19 +1935,28 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
             "launchDate": dates[first_i],
             "endDate": dates[last_i] if status_val != "active" else None,
             "ter": float(rec.get("ter", 0.75)),
-            "ber": float(rec["ber"]) if rec.get("ber") not in (None, "") else None,
+            "ber": ber_cur,
+            "brokerage": float(rec["brokerage"]) if rec.get("brokerage") not in (None, "") else None,
+            "txCost": float(rec["txCost"]) if rec.get("txCost") not in (None, "") else None,
+            "levies": float(rec["levies"]) if rec.get("levies") not in (None, "") else None,
+            "regTer": float(rec["regTer"]) if rec.get("regTer") not in (None, "") else None,
+            "regBer": float(rec["regBer"]) if rec.get("regBer") not in (None, "") else None,
+            "berChangeBps": ber_chg_bps,
             "terVerified": bool(rec.get("terVerified", False)),
             "terAsOf": rec.get("terAsOf", ""),
-            "aumCr": float(rec.get("aumCr", 0)),
+            "aumCr": aum_cur,
             "aumAsOf": rec.get("aumAsOf", ""),
+            "aumChangePct": aum_chg_pct,
             "exitLoadPct": float(rec["exitLoadPct"]) if rec.get("exitLoadPct") is not None else None,
             "exitLoadMonths": int(rec["exitLoadMonths"]) if rec.get("exitLoadMonths") is not None else None,
             "exitLoadNote": rec.get("exitLoadNote", ""),
             "manager": rec.get("manager", ""),
+            "managerSince": rec.get("managerSince") or None,
             "managerTenureYrs": None,
             "style": rec.get("style", rec["category"]),
             "taxClass": rec.get("taxClass", "equity"),
             "stressTestDays50Pct": None,
+            "daily": pub_daily,
             "navs": navs,
         })
 
@@ -1523,21 +1973,46 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
 
     ter_v_count = sum(1 for f in funds if f["terVerified"])
     ber_v_count = sum(1 for f in funds if f.get("ber") is not None)
+    reg_v_count = sum(1 for f in funds if f.get("regTer") is not None)
     aum_v_count = sum(1 for f in funds if f["aumCr"] > 0)
     mgr_v_count = sum(1 for f in funds if f.get("manager"))
+    daily_v_count = sum(1 for f in funds if f.get("daily") and f["daily"].get("dailyMaxDDFull") is not None)
+
+    active_nav_dates = [
+        f["daily"]["latestNavDate"]
+        for f in funds
+        if f["status"] == "active" and f.get("daily") and f["daily"].get("latestNavDate")
+    ]
+    latest_nav_date = max(active_nav_dates) if active_nav_dates else today_iso
+    is_partial_final_month = False
+    last_complete_month = end_ym
+    try:
+        nd = datetime.strptime(latest_nav_date[:10], "%Y-%m-%d").date()
+        last_dom = calendar.monthrange(nd.year, nd.month)[1]
+        if nd.day < last_dom - 3:
+            is_partial_final_month = True
+            prev_m = 12 if nd.month == 1 else nd.month - 1
+            prev_y = nd.year - 1 if nd.month == 1 else nd.year
+            last_complete_month = f"{prev_y:04d}-{prev_m:02d}"
+    except ValueError:
+        pass
+
     print(
-        f"[Enrich] Summary: TER verified={ter_v_count}/{len(funds)} (BER={ber_v_count}) | "
-        f"AUM populated={aum_v_count}/{len(funds)} | Manager={mgr_v_count}/{len(funds)}"
+        f"[Enrich] Summary: TER={ter_v_count}/{len(funds)} (BER={ber_v_count}, RegTER={reg_v_count}) | "
+        f"AUM={aum_v_count}/{len(funds)} | Manager={mgr_v_count}/{len(funds)} | DailyStats={daily_v_count}/{len(funds)}"
         + (f" | Sample Kuvera err: {kuvera_errors[0]}" if kuvera_errors else ""),
         flush=True,
     )
 
     meta = {
-        "version": "2.4",
+        "version": "3.0",
         "mode": "live_amfi",
         "modeLabel": "Live AMFI Direct-Growth Dataset",
-        "sourceNote": "Updated daily from official AMFI NAV records and SEBI 2026 BER/TER disclosures. Schemes that merge, close, or stop updating NAVs (>45d) are preserved as closed/merged going forward; pre-tracking historical closures are not yet backfilled.",
+        "sourceNote": "Updated nightly from official AMFI NAV records and SEBI 2026 4-part BER/TER + Regular-plan disclosures. Schemes that merge, close, or stop updating NAVs (>45d) are preserved as closed/merged going forward; pre-tracking historical closures are not yet backfilled.",
         "generatedAt": today_iso,
+        "latestNavDate": latest_nav_date,
+        "isPartialFinalMonth": is_partial_final_month,
+        "lastCompleteMonth": last_complete_month,
         "frequency": "monthly",
         "startDate": dates[0],
         "endDate": dates[-1],
@@ -1548,7 +2023,9 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
         "deadCount": sum(1 for f in funds if f["status"] != "active"),
         "terVerifiedCount": ter_v_count,
         "berVerifiedCount": ber_v_count,
+        "regTerVerifiedCount": reg_v_count,
         "aumVerifiedCount": aum_v_count,
+        "dailyStatsCount": daily_v_count,
     }
 
     universe_payload = {
@@ -1558,6 +2035,19 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
         "benchmarks": benchmarks,
         "funds": funds,
     }
+
+    # Post-sync data quality gate (fail closed before overwriting R2!)
+    qa_errors = validate_universe_payload(universe_payload, prev_active_count=prev_active_count if sync_all or prev_active_count >= 50 else 0)
+    if qa_errors:
+        for msg in qa_errors:
+            print(f"[QA FAIL] {msg}", file=sys.stderr, flush=True)
+        return 2
+
+    added_names = [f["name"] for f in funds if f["code"] not in prev_codes]
+    newly_merged = [f["name"] for f in funds if f["status"] != "active" and f["code"] not in prev_merged_codes]
+    fee_hikes = [f"{f['name']} ({f['berChangeBps']:+d} bps)" for f in funds if f.get("berChangeBps") and abs(f["berChangeBps"]) >= 3]
+    mgr_changes = [f"{f['name']} ({f['managerSince']})" for f in funds if f.get("managerSince") == today_iso]
+    stale_csvs = [f"{bid} (through {b.get('csvThrough')})" for bid, b in benchmarks.items() if b.get("proxyFrom") and b.get("csvThrough") and b["csvThrough"] < last_complete_month]
 
     search_index = [
         {
@@ -1618,6 +2108,7 @@ def run_sync(sync_all: bool, local_only: bool, enrich_kuvera: bool, workers: int
     else:
         print(f"[Local] Wrote {len(funds)} verified AMFI schemes to {DATA_DIR}")
 
+    write_github_step_summary(meta, time.monotonic() - t0, daily_bf_total, added_names, newly_merged, fee_hikes, mgr_changes, stale_csvs)
     return 0
 
 
@@ -1627,8 +2118,17 @@ def main() -> int:
     parser.add_argument("--local-only", action="store_true", help="Write JSONs locally without uploading to Cloudflare R2")
     parser.add_argument("--no-kuvera", action="store_true", help="Skip Kuvera ISIN TER/AUM enrichment")
     parser.add_argument("--workers", type=int, default=10, help="Concurrent HTTP workers for backfill & enrichment (default 10)")
+    parser.add_argument("--backfill-daily-limit", type=int, default=60, help="Max existing tracked schemes to backfill full daily-NAV stats per run (default 60)")
+    parser.add_argument("--force-backfill", action="store_true", help="Re-fetch full mfapi.in history for all selected schemes")
     args = parser.parse_args()
-    return run_sync(sync_all=args.all, local_only=args.local_only, enrich_kuvera=not args.no_kuvera, workers=args.workers)
+    return run_sync(
+        sync_all=args.all,
+        local_only=args.local_only,
+        enrich_kuvera=not args.no_kuvera,
+        workers=args.workers,
+        backfill_daily_limit=max(0, args.backfill_daily_limit),
+        force_backfill=args.force_backfill,
+    )
 
 
 if __name__ == "__main__":

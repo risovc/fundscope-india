@@ -77,7 +77,7 @@ async function handleApiMf(reqUrl, res) {
     res.end(text);
   } catch (err) {
     res.writeHead(502, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: `Upstream api.mfapi.in unreachable: ${err.message}` }));
+    res.end(JSON.stringify({ error: 'Upstream AMFI service unreachable' }));
   }
 }
 
@@ -92,12 +92,20 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  let relPath = decodeURIComponent(reqUrl.pathname);
+  let relPath;
+  try {
+    relPath = decodeURIComponent(reqUrl.pathname);
+  } catch (_) {
+    res.writeHead(400, { 'Content-Type': 'text/plain' });
+    res.end('Bad Request');
+    return;
+  }
   if (relPath === '/') relPath = '/index.html';
   const safePath = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
-  const fullPath = path.join(ROOT, safePath);
+  const rootResolved = path.resolve(ROOT);
+  const fullPath = path.resolve(rootResolved, safePath.replace(/^[/\\]+/, ''));
 
-  if (!fullPath.startsWith(ROOT)) {
+  if (!fullPath.startsWith(rootResolved + path.sep)) {
     res.writeHead(403);
     res.end('Forbidden');
     return;
@@ -123,6 +131,6 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, '127.0.0.1', () => {
   console.log(`FundScope India listening on http://127.0.0.1:${PORT}/`);
 });
