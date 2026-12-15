@@ -2890,17 +2890,51 @@ input.input-invalid {
 
 .pct-row {
   display: grid;
-  grid-template-columns: minmax(145px, 1.35fr) 76px minmax(90px, 1fr) 48px;
+  grid-template-columns: minmax(0, 1.35fr) 76px minmax(80px, 1fr) 44px;
   align-items: center;
   gap: 10px;
-  padding: 7px 0;
+  padding: 7px 4px;
   border-bottom: 1px solid var(--border);
   font-size: 12.5px;
+  border-radius: 3px;
+}
+
+.pct-row:hover {
+  background: var(--bg-surface-alt);
+}
+
+.pct-row-info {
+  min-width: 0;
 }
 
 .pct-row-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-weight: 500;
   color: var(--text-primary);
+}
+
+.pct-row-val {
+  text-align: right;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pct-row-val.has-tip {
+  justify-self: end;
+  padding: 2px 5px;
+  border-radius: 3px;
+  text-decoration: underline dotted var(--border-strong);
+  text-underline-offset: 3px;
+}
+
+.pct-row-val.has-tip:hover,
+.pct-row-val.has-tip:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent);
+  text-decoration-color: var(--accent);
+  outline: none;
 }
 
 .pct-row-help {
