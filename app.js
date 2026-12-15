@@ -1706,50 +1706,83 @@
     return document.getElementById(id);
   }
 
-  // ---------- Smart Dataset Loader (R2 Function -> R2 Public CDN -> Local Fallback) ----------
+  // ---------- Smart Dataset Loader (R2 Function -> Retry -> R2 Public CDN -> Local Fallback) ----------
   async function fetchJsonWithTimeout(url, timeoutMs) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const resp = await fetch(url, { signal: controller.signal });
-      if (!resp.ok) return null;
+      if (!resp.ok) return { ok: false, status: resp.status, reason: `HTTP ${resp.status}` };
       const sourceHeader = resp.headers.get('X-FundScope-Source') || '';
       const data = await resp.json();
-      if (!data || !Array.isArray(data.funds) || !Array.isArray(data.dates)) return null;
-      return { data, sourceHeader };
-    } catch (_) {
-      return null;
+      if (!data || !Array.isArray(data.funds) || !Array.isArray(data.dates)) {
+        return { ok: false, reason: 'unexpected JSON shape' };
+      }
+      return { ok: true, data, sourceHeader };
+    } catch (err) {
+      const isAbort = err && err.name === 'AbortError';
+      return {
+        ok: false,
+        aborted: isAbort,
+        reason: isAbort ? `timed out after ${(timeoutMs / 1000).toFixed(0)}s` : (err && err.message ? err.message : 'network error'),
+      };
     } finally {
       clearTimeout(timer);
     }
   }
 
   async function loadUniverseDataset() {
-    // 1. Cloudflare Pages Function / Local Server R2 endpoint
-    const fromApi = await fetchJsonWithTimeout('/api/universe', 3500);
-    if (fromApi) {
+    const attempts = [];
+    const setStatus = (msg) => {
+      const b = $('provenanceText');
+      if (b) b.textContent = msg;
+    };
+
+    // 1. Cloudflare Pages Function / Local Server R2 endpoint (generous timeout for ~1 MB JSON on slower links)
+    const fromApi = await fetchJsonWithTimeout('/api/universe', 12000);
+    if (fromApi.ok) {
       STATE.dataOrigin = fromApi.sourceHeader || 'api-universe';
       return fromApi.data;
+    }
+    attempts.push(`/api/universe: ${fromApi.reason}`);
+
+    // Retry /api/universe once if it timed out or hit a transient 5xx/network hiccup
+    if (fromApi.aborted || !fromApi.status || fromApi.status >= 500) {
+      setStatus('Live dataset is taking a moment — retrying…');
+      const retryApi = await fetchJsonWithTimeout('/api/universe', 15000);
+      if (retryApi.ok) {
+        STATE.dataOrigin = retryApi.sourceHeader || 'api-universe';
+        return retryApi.data;
+      }
+      attempts.push(`/api/universe (retry): ${retryApi.reason}`);
     }
 
     // 2. Direct Cloudflare R2 Custom Domain (only when running on a public web origin, never stall offline localhost)
     const host = window.location.hostname;
     const isLocalHost = host === '127.0.0.1' || host === 'localhost' || host.endsWith('.googlers.com');
     if (!isLocalHost && PUBLIC_R2_BASE) {
-      const fromR2 = await fetchJsonWithTimeout(`${PUBLIC_R2_BASE}/mf-universe.json`, 2500);
-      if (fromR2) {
+      setStatus('Primary endpoint unavailable — trying R2 CDN…');
+      const fromR2 = await fetchJsonWithTimeout(`${PUBLIC_R2_BASE}/mf-universe.json`, 10000);
+      if (fromR2.ok) {
         STATE.dataOrigin = 'cloudflare-r2-cdn';
         return fromR2.data;
       }
+      attempts.push(`R2 CDN: ${fromR2.reason}`);
     }
 
-    // 3. Bundled static fallback
-    const fromStatic = await fetchJsonWithTimeout('data/mf-universe.json', 5000);
-    if (fromStatic) {
+    // 3. Bundled static fallback (56-fund sample)
+    setStatus('Loading bundled offline sample dataset…');
+    const staticUrl = new URL('data/mf-universe.json', document.baseURI).toString();
+    const fromStatic = await fetchJsonWithTimeout(staticUrl, 12000);
+    if (fromStatic.ok) {
       STATE.dataOrigin = 'bundled-static';
       return fromStatic.data;
     }
-    throw new Error('Unable to load mutual fund dataset from R2 or local fallback.');
+    attempts.push(`local fallback: ${fromStatic.reason}`);
+
+    const err = new Error(`Unable to load mutual fund dataset (${attempts.join(' · ')}).`);
+    err.attempts = attempts;
+    throw err;
   }
 
   // ---------- Tab Navigation & Theme ----------
@@ -4711,8 +4744,18 @@
   document.addEventListener('DOMContentLoaded', () => {
     init().catch((err) => {
       console.error(err);
+      const badge = $('dataModeBadge');
+      if (badge) badge.textContent = 'DATASET LOAD FAILED';
       const b = $('provenanceText');
-      if (b) b.textContent = `Initialization error: ${err.message}`;
+      if (b) {
+        const retryBtn = el('button', {
+          type: 'button',
+          class: 'btn btn-secondary btn-sm',
+          style: { marginLeft: '10px', verticalAlign: 'middle' },
+          onclick: () => window.location.reload(),
+        }, 'Retry');
+        b.replaceChildren(`Initialization error: ${err.message} `, retryBtn);
+      }
     });
   });
 })();

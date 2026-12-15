@@ -43,6 +43,26 @@ export async function onRequestGet(context) {
     });
   }
 
+  // Check Cloudflare edge cache first so repeat requests don't re-read ~1 MB from R2 (cf-cache-status: DYNAMIC)
+  const canonicalUrl = new URL(url.pathname, url.origin);
+  if (key.startsWith('categories/')) canonicalUrl.searchParams.set('category', key.slice('categories/'.length, -'.json'.length));
+  else if (key !== 'mf-universe.json') canonicalUrl.searchParams.set('file', key);
+  const cacheKey = new Request(canonicalUrl.toString(), { method: 'GET' });
+  let edgeCache = null;
+  try {
+    edgeCache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
+    if (edgeCache) {
+      const cached = await edgeCache.match(cacheKey);
+      if (cached) {
+        const hitHeaders = new Headers(cached.headers);
+        hitHeaders.set('X-FundScope-Cache', 'HIT');
+        return new Response(cached.body, { status: cached.status, headers: hitHeaders });
+      }
+    }
+  } catch (_) {
+    edgeCache = null;
+  }
+
   if (!env || !env.MF_DATA) {
     return new Response(
       JSON.stringify({ error: 'R2 bucket binding MF_DATA not configured', key }),
@@ -73,12 +93,19 @@ export async function onRequestGet(context) {
     headers.set('Cache-Control', 'public, max-age=300, s-maxage=300, stale-while-revalidate=3600');
     headers.set('Access-Control-Allow-Origin', '*');
     headers.set('X-FundScope-Source', 'cloudflare-r2');
+    headers.set('X-FundScope-Cache', 'MISS');
     if (obj.httpEtag) headers.set('ETag', obj.httpEtag);
 
-    return new Response(obj.body, { status: 200, headers });
-  } catch (err) {
+    const resp = new Response(obj.body, { status: 200, headers });
+    if (edgeCache && typeof context.waitUntil === 'function') {
+      try {
+        context.waitUntil(Promise.resolve(edgeCache.put(cacheKey, resp.clone())).catch(() => {}));
+      } catch (_) {}
+    }
+    return resp;
+  } catch (_) {
     return new Response(
-      JSON.stringify({ error: `R2 read error: ${err.message}` }),
+      JSON.stringify({ error: 'Unable to read dataset from storage' }),
       {
         status: 502,
         headers: { 'Content-Type': 'application/json; charset=utf-8' },
