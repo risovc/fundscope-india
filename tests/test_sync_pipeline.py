@@ -1,0 +1,150 @@
+import os
+import sys
+import unittest
+from datetime import date, timedelta
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+
+import sync_amfi_to_r2 as sync  # noqa: E402
+
+
+SAMPLE_TER_CSV_V2 = """"NSDL Scheme Code","Scheme Name","Regular Plan - Base Expense Ratio (BER) (%)","Regular Plan - Brokerage cost (%)","Regular Plan - Transaction Cost incurred for the purpose of execution of trade (%)","Regular Plan - Statutory Levies (including GST) (%)","Regular Plan - Total TER (%)","Direct Plan - Base Expense Ratio (BER) (%)","Direct Plan - Brokerage cost (%)","Direct Plan - Transaction Cost incurred for the purpose of execution of trade (%)","Direct Plan - Statutory Levies (including GST) (%)","Direct Plan - Total TER (%)"
+"360O/O/E/FCF/23/02/0006","360 One Flexicap Fund",1.71,0.09,0.01,0.48,2.29,0.50,0.09,0.01,0.27,0.87
+"KOTK/O/H/ARB/13/01/0001","Kotak Arbitrage Fund",0.98,0.25,0.08,1.62,2.93,0.34,0.25,0.08,1.62,2.29
+"360O/O/O/GET/25/01/0008","360 One Gold ETF",0.40,0.0,0.0,0.07,0.47,0.0,0.0,0.0,0.0,0.0
+"""
+
+SAMPLE_NAVALL_8COL = """Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Plan;Option;Net Asset Value;Date
+Open Ended Schemes(Debt Scheme - Liquid Fund)
+Franklin Templeton Mutual Fund
+118577;INF090I01JV2;-;Franklin India Liquid Fund - Super Institutional Plan;Direct;Growth;4340.8586;14-Dec-2026
+118570;INF090I01AA1;-;Franklin India Liquid Fund - Institutional Plan;Direct;Growth;4100.0000;14-Dec-2026
+118571;INF090I01BB2;-;Franklin India Liquid Fund - Super Institutional Plan;Regular;Growth;3900.0000;14-Dec-2026
+118572;INF090I01CC3;-;Franklin India Liquid Fund - Super Institutional Plan;Direct;IDCW;1000.5000;14-Dec-2026
+Open Ended Schemes(Other Scheme - Index Funds)
+360 ONE Mutual Fund
+151234;INF579M01999;-;360 ONE ELSS Tax Saver Nifty 50 Index Fund;Direct;Growth;14.20;14-Dec-2026
+120716;INF789F01XA0;-;UTI Nifty 50 Index Fund;Direct;Growth;168.42;14-Dec-2026
+"""
+
+
+class TestSyncPipeline(unittest.TestCase):
+    def test_sebi_2026_12col_ter_csv_parsing(self):
+        idx = sync.parse_bulk_amfi_ter_csv(SAMPLE_TER_CSV_V2)
+        fc = sync.match_ter_from_index(idx, "360 One Flexicap Fund - Direct Plan - Growth")
+        self.assertIsNotNone(fc)
+        self.assertEqual(fc["ter"], 0.87)
+        self.assertEqual(fc["ber"], 0.50)
+        self.assertEqual(fc["brokerage"], 0.09)
+        self.assertEqual(fc["txCost"], 0.01)
+        self.assertEqual(fc["levies"], 0.27)
+        self.assertEqual(fc["regTer"], 2.29)
+        self.assertEqual(fc["regBer"], 1.71)
+
+        arb = sync.match_ter_from_index(idx, "Kotak Arbitrage Fund - Direct - Growth")
+        self.assertIsNotNone(arb)
+        self.assertEqual(arb["ber"], 0.34)
+        self.assertEqual(arb["ter"], 2.29)
+        self.assertEqual(arb["regTer"], 2.93)
+
+        # 0.0% Direct ETF row should be ignored
+        self.assertIsNone(sync.match_ter_from_index(idx, "360 One Gold ETF"))
+
+    def test_super_institutional_preserved_and_institutional_excluded(self):
+        parsed = sync.parse_navall_text(SAMPLE_NAVALL_8COL)
+        self.assertIn("118577", parsed)
+        self.assertEqual(parsed["118577"]["category"], "Liquid & Arbitrage")
+        self.assertEqual(parsed["118577"]["taxClass"], "debt")
+        self.assertEqual(parsed["118577"]["latestDate"], "2026-12-14")
+        # Plain Institutional, Regular, IDCW, and ELSS must all be excluded
+        self.assertNotIn("118570", parsed)
+        self.assertNotIn("118571", parsed)
+        self.assertNotIn("118572", parsed)
+        self.assertNotIn("151234", parsed)
+        # Normal Nifty 50 Index fund included as Large Cap index
+        self.assertIn("120716", parsed)
+        self.assertTrue(parsed["120716"]["isIndex"])
+        self.assertEqual(parsed["120716"]["category"], "Large Cap")
+
+    def test_daily_stats_full_and_incremental(self):
+        # Build ~420 trading days with a sharp intra-month crash of -35% on day 120
+        start = date(2025, 1, 2)
+        rows = []
+        d = start
+        for i in range(420):
+            if i < 100:
+                nav = 100.0 + i * 0.2  # peak 119.8 -> 120.0
+            elif i < 120:
+                nav = 120.0 * (1.0 - 0.35 * ((i - 99) / 20.0))  # trough 78.0
+            else:
+                nav = 78.0 + (i - 119) * 0.18
+            rows.append((d.strftime("%Y-%m-%d"), round(nav, 4)))
+            d += timedelta(days=1)
+
+        stats, recent = sync.compute_daily_stats(rows, "Flexi Cap")
+        self.assertTrue(stats["fullDailyComputed"])
+        self.assertAlmostEqual(stats["dailyMaxDDFull"], -0.35, places=2)
+        self.assertEqual(len(recent), 275)
+        self.assertIsNotNone(stats["dayChangePct"])
+        self.assertIsNotNone(stats["ret1W"])
+        self.assertIsNotNone(stats["ret1M"])
+        self.assertIsNotNone(stats["retYTD"])
+
+        # Incremental update 1 day later must preserve the historical -35% dailyMaxDDFull even though recent buffer is 275 days
+        next_dt = d.strftime("%Y-%m-%d")
+        next_nav = rows[-1][1] * 1.01
+        inc_rows = [(dt, v) for dt, v in recent] + [(next_dt, next_nav)]
+        stats2, _ = sync.compute_daily_stats(inc_rows, "Flexi Cap", prev_stats=stats)
+        self.assertAlmostEqual(stats2["dailyMaxDDFull"], -0.35, places=2)
+        self.assertAlmostEqual(stats2["dayChangePct"], 1.0, places=2)
+        self.assertEqual(stats2["latestNavDate"], next_dt)
+
+    def test_rolling_history_and_dedup(self):
+        h = {}
+        for m in range(1, 22):
+            ym = f"{2025 + (m - 1) // 12:04d}-{((m - 1) % 12) + 1:02d}"
+            h = sync.update_rolling_history(h, ym, 1000 + m * 10, max_items=18)
+        self.assertEqual(len(h), 18)
+        self.assertNotIn("2025-01", h)
+
+        dups = [
+            {"code": "1", "isin": "INF111111111", "name": "Test Liquid Fund", "category": "Liquid & Arbitrage", "status": "active", "aumCr": 5000, "navs": [10, 11]},
+            {"code": "2", "isin": "", "name": "Test Liquid Fund", "category": "Liquid & Arbitrage", "status": "active", "aumCr": 0, "navs": [10]},
+        ]
+        kept = sync.deduplicate_funds(dups)
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(kept[0]["code"], "1")
+
+    def test_benchmark_proxy_from_tag(self):
+        dates = sync.build_monthly_grid("2026-01", "2026-12")
+        funds = [
+            {"code": "IDX", "category": "Large Cap", "isIndex": True, "navs": [100 + i for i in range(12)]},
+        ]
+        template = {"benchmarks": {"NIFTY50_TRI": {"name": "Nifty 50 TRI"}}}
+        cat = {"id": "Large Cap", "benchmarkId": "NIFTY50_TRI"}
+        res = sync.build_benchmark_series("NIFTY50_TRI", cat, funds, dates, template)
+        self.assertEqual(res["source"], "official_nse_tri")
+        self.assertEqual(res["csvThrough"], "2026-11")
+        self.assertEqual(res["proxyFrom"], "2026-12")
+
+    def test_validate_universe_payload_gate(self):
+        dates = sync.build_monthly_grid("2024-01", "2026-01")
+        good_funds = [
+            {"code": str(i), "name": f"Fund {i}", "category": "Flexi Cap", "status": "active", "navs": [100 + k for k in range(len(dates))]}
+            for i in range(15)
+        ]
+        payload = {"dates": dates, "benchmarks": {"B": {"navs": [100 + k for k in range(len(dates))]}}, "funds": good_funds}
+        self.assertEqual(sync.validate_universe_payload(payload, prev_active_count=15), [])
+        # Drop >25% active count -> must fail
+        errs = sync.validate_universe_payload(payload, prev_active_count=100)
+        self.assertTrue(any("dropped sharply" in e for e in errs))
+        # Liquid >20% jump -> must fail
+        payload["funds"][0]["category"] = "Liquid & Arbitrage"
+        payload["funds"][0]["navs"][-1] = payload["funds"][0]["navs"][-2] * 1.5
+        errs2 = sync.validate_universe_payload(payload, prev_active_count=15)
+        self.assertTrue(any("extreme monthly jump" in e for e in errs2))
+
+
+if __name__ == "__main__":
+    unittest.main()

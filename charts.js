@@ -1,9 +1,46 @@
 /**
- * FundScope India — Zero-Dependency Crisp SVG Charting Library (window.MFCharts)
+ * FundScope India v3.0 — Zero-Dependency Crisp SVG Charting Library (window.MFCharts)
  * Includes interactive Swiss crosshair cursors & live floating tooltips (mouse + touch).
+ * TODO(security): Legacy renderLineChart, renderSignalIcChart, and renderFanChart still use
+ * esc()-sanitized innerHTML; migrate those remaining untouched blocks to DOM builders in a follow-up.
+ * All v3.0 chart routines (renderDrawdownChart, renderScatterChart) use strict createElement/createElementNS.
  */
 (function (root) {
   'use strict';
+
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  function sEl(tag, attrs, text) {
+    const el = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v !== undefined && v !== null) el.setAttribute(k, String(v));
+      }
+    }
+    if (text !== undefined && text !== null) el.textContent = String(text);
+    return el;
+  }
+
+  function hEl(tag, attrs, children) {
+    const el = document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v === undefined || v === null) continue;
+        if (k === 'class') el.className = String(v);
+        else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+        else el.setAttribute(k, String(v));
+      }
+    }
+    if (Array.isArray(children)) {
+      for (const c of children) {
+        if (c === null || c === undefined) continue;
+        el.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+      }
+    } else if (children !== undefined && children !== null) {
+      el.textContent = String(children);
+    }
+    return el;
+  }
 
   function esc(str) {
     return String(str)
@@ -290,79 +327,203 @@
     `;
   }
 
+  const SCATTER_PRESETS = {
+    crash_return: {
+      title: 'Process Map: Crash Loss vs. Rolling 3Y Median Return',
+      tag: 'TOP-LEFT = LOWER CRASH FALL + HIGHER STEADY RETURN',
+      sweetSpot: 'Sweet Spot: Lower Crash Loss + Higher Rolling Return',
+      xLabel: 'Downside Capture Ratio % (Lower = Better · Click any dot for overview)',
+      yLabel: 'Median Rolling 3Y CAGR',
+      xName: 'Downside Capture',
+      yName: 'Rolling 3Y Median',
+      getX: (r) => r.metrics && r.metrics.downsideCapture,
+      getY: (r) => r.metrics && r.metrics.roll3Y ? r.metrics.roll3Y.median * 100 : NaN,
+      fmtX: (v) => `${v.toFixed(0)}%`,
+      fmtY: (v) => `${v.toFixed(1)}%`,
+      refX: 100,
+      refXLabel: '100% Index',
+      xClamp: [-20, 180],
+    },
+    sharpe_frontier: {
+      title: 'Risk-Return Frontier: Volatility vs. Annualized Return',
+      tag: 'TOP-LEFT = LOWER VOLATILITY + HIGHER RETURN (SHARPE)',
+      sweetSpot: 'Sweet Spot: Calmer Ride + Higher Return',
+      xLabel: 'Annualized Volatility % (5Y Monthly · Lower = Calmer)',
+      yLabel: 'Annualized Return % (5Y)',
+      xName: 'Volatility (5Y)',
+      yName: 'Ann. Return (5Y)',
+      getX: (r) => r.metrics && Number.isFinite(r.metrics.annVol) ? r.metrics.annVol * 100 : NaN,
+      getY: (r) => r.metrics && Number.isFinite(r.metrics.annRetRiskWin) ? r.metrics.annRetRiskWin * 100 : NaN,
+      fmtX: (v) => `${v.toFixed(1)}%`,
+      fmtY: (v) => `${v.toFixed(1)}%`,
+      xClamp: [0, 45],
+    },
+    capture_asym: {
+      title: 'Capture Asymmetry: Downside vs. Upside Capture',
+      tag: 'TOP-LEFT = FALLS LESS IN CRASHES, RISES MORE IN RALLIES',
+      sweetSpot: 'Sweet Spot: Convex Asymmetry (>100% Up, <100% Down)',
+      xLabel: 'Downside Capture % (Lower = Better)',
+      yLabel: 'Upside Capture % (Higher = Better)',
+      xName: 'Downside Capture',
+      yName: 'Upside Capture',
+      getX: (r) => r.metrics && r.metrics.downsideCapture,
+      getY: (r) => r.metrics && r.metrics.upsideCapture,
+      fmtX: (v) => `${v.toFixed(0)}%`,
+      fmtY: (v) => `${v.toFixed(0)}%`,
+      refX: 100,
+      refXLabel: '100% Down',
+      refY: 100,
+      refYLabel: '100% Up',
+      diagonal: true,
+      xClamp: [-20, 180],
+    },
+    fee_alpha: {
+      title: 'Fee Value Map: Direct BER vs. Jensen Alpha',
+      tag: 'TOP-LEFT = LOW BASE FEE + POSITIVE RISK-ADJUSTED ALPHA',
+      sweetSpot: 'Sweet Spot: Low Fee + Positive Alpha',
+      xLabel: 'Direct Base Expense Ratio (BER % · Lower = Better)',
+      yLabel: 'Jensen Alpha % / yr (5Y)',
+      xName: 'Direct BER',
+      yName: 'Jensen Alpha',
+      getX: (r) => {
+        if (!r.fund || r.fund.terVerified === false) return NaN;
+        return r.metrics && Number.isFinite(r.metrics.feeForRank) ? r.metrics.feeForRank : r.fund.ter;
+      },
+      getY: (r) => r.metrics && Number.isFinite(r.metrics.jensenAlpha) ? r.metrics.jensenAlpha * 100 : NaN,
+      fmtX: (v) => `${v.toFixed(2)}%`,
+      fmtY: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`,
+      refY: 0,
+      refYLabel: '0% Alpha',
+      xClamp: [0, 2.5],
+    },
+    calmar_map: {
+      title: 'Calmar Map: Max Drawdown Depth vs. Annualized Return',
+      tag: 'TOP-LEFT = SHALLOWER PEAK-TO-TROUGH FALL + HIGHER RETURN',
+      sweetSpot: 'Sweet Spot: Shallow Drawdown + Strong Return',
+      xLabel: 'Max Drawdown Depth |%| (5Y Monthly · Lower = Shallower)',
+      yLabel: 'Annualized Return % (5Y)',
+      xName: 'Max DD (5Y)',
+      yName: 'Ann. Return (5Y)',
+      getX: (r) => r.metrics && Number.isFinite(r.metrics.maxDD) ? Math.abs(r.metrics.maxDD) * 100 : NaN,
+      getY: (r) => r.metrics && Number.isFinite(r.metrics.annRetRiskWin) ? r.metrics.annRetRiskWin * 100 : NaN,
+      fmtX: (v) => `−${v.toFixed(1)}%`,
+      fmtY: (v) => `${v.toFixed(1)}%`,
+      xClamp: [0, 70],
+    },
+    pain_return: {
+      title: 'Sleep-Well Map: Ulcer Index vs. Rolling 3Y Median Return',
+      tag: 'TOP-LEFT = LESS DRAWDOWN STRESS + HIGHER STEADY RETURN',
+      sweetSpot: 'Sweet Spot: Low Ulcer Index + High Rolling Return',
+      xLabel: 'Ulcer Index (Depth × Duration of Drawdowns · Lower = Calmer)',
+      yLabel: 'Median Rolling 3Y CAGR',
+      xName: 'Ulcer Index',
+      yName: 'Rolling 3Y Median',
+      getX: (r) => r.metrics && r.metrics.ulcerIndex,
+      getY: (r) => r.metrics && r.metrics.roll3Y ? r.metrics.roll3Y.median * 100 : NaN,
+      fmtX: (v) => v.toFixed(1),
+      fmtY: (v) => `${v.toFixed(1)}%`,
+      xClamp: [0, 35],
+    },
+  };
+
   /**
-   * Scatter Plot: Downside Capture (X, lower is better) vs Rolling 3Y Median Return (Y, higher is better)
-   * with instant interactive floating Swiss tooltip on hover.
+   * Configurable Scatter Plot with safe DOM builders, collision avoidance, tooltips & click-to-inspect.
+   * options: { preset?, onPointClick?(code) }
    */
-  function renderScatterChart(container, rows) {
-    const pts = rows.filter(
-      (r) =>
-        r.metrics &&
-        Number.isFinite(r.metrics.downsideCapture) &&
-        r.metrics.roll3Y &&
-        Number.isFinite(r.metrics.roll3Y.median)
-    );
+  function renderScatterChart(container, rows, options) {
+    const opts = options || {};
+    const presetKey = opts.preset && SCATTER_PRESETS[opts.preset] ? opts.preset : 'crash_return';
+    const spec = SCATTER_PRESETS[presetKey];
+
+    const pts = (rows || []).filter((r) => Number.isFinite(spec.getX(r)) && Number.isFinite(spec.getY(r)));
     if (pts.length < 2) {
-      container.innerHTML = '<div class="micro-note">Scatter plot requires at least 2 funds with 3+ years of history and downside capture metrics.</div>';
+      container.replaceChildren(
+        hEl('div', { class: 'micro-note' }, 'Scatter plot requires at least 2 matching funds with valid metrics for these axes.')
+      );
       return;
     }
 
     const W = 920;
-    const H = 260;
-    const pad = { top: 24, right: 30, bottom: 38, left: 62 };
+    const H = 264;
+    const pad = { top: 24, right: 30, bottom: 38, left: 64 };
     const plotW = W - pad.left - pad.right;
     const plotH = H - pad.top - pad.bottom;
 
-    const xs = pts.map((p) => p.metrics.downsideCapture);
-    const ys = pts.map((p) => p.metrics.roll3Y.median * 100);
-    const minX = Math.max(-20, Math.min(60, Math.min(...xs) - 8));
-    const maxX = Math.min(180, Math.max(115, Math.max(...xs) + 8));
-    const minY = Math.min(...ys) - 2;
-    const maxY = Math.max(...ys) + 2;
+    const rawXs = pts.map((p) => spec.getX(p));
+    const rawYs = pts.map((p) => spec.getY(p));
+    const loC = spec.xClamp ? spec.xClamp[0] : -Infinity;
+    const hiC = spec.xClamp ? spec.xClamp[1] : Infinity;
+    const xSpan = Math.max(0.2, Math.max(...rawXs) - Math.min(...rawXs));
+    const ySpan = Math.max(0.5, Math.max(...rawYs) - Math.min(...rawYs));
+    let minX = Math.max(loC, Math.min(...rawXs) - xSpan * 0.08);
+    let maxX = Math.min(hiC, Math.max(...rawXs) + xSpan * 0.08);
+    if (Number.isFinite(spec.refX)) {
+      minX = Math.min(minX, spec.refX - xSpan * 0.12);
+      maxX = Math.max(maxX, spec.refX + xSpan * 0.12);
+    }
+    if (maxX <= minX) maxX = minX + 1;
+    let minY = Math.min(...rawYs) - ySpan * 0.1;
+    let maxY = Math.max(...rawYs) + ySpan * 0.1;
+    if (Number.isFinite(spec.refY)) {
+      minY = Math.min(minY, spec.refY - ySpan * 0.1);
+      maxY = Math.max(maxY, spec.refY + ySpan * 0.1);
+    }
 
     const xOf = (v) => pad.left + ((Math.max(minX, Math.min(maxX, v)) - minX) / (maxX - minX || 1)) * plotW;
     const yOf = (v) => pad.top + plotH - ((v - minY) / (maxY - minY || 1)) * plotH;
 
-    const x100 = xOf(100);
-    let svg = `
-      <rect x="${pad.left}" y="${pad.top}" width="${Math.max(0, x100 - pad.left).toFixed(1)}" height="${(plotH * 0.5).toFixed(1)}" fill="var(--green-soft)" opacity="0.45" />
-      <text x="${pad.left + 8}" y="${pad.top + 15}" fill="var(--green)" font-size="10.5" font-weight="650">Sweet Spot: Lower Crash Loss + Higher Rolling Return</text>
-      <line x1="${x100.toFixed(1)}" y1="${pad.top}" x2="${x100.toFixed(1)}" y2="${H - pad.bottom}" stroke="var(--border-strong)" stroke-dasharray="4,3" />
-      <text x="${(x100 + 4).toFixed(1)}" y="${H - pad.bottom - 5}" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">100% Index</text>
-    `;
+    const svg = sEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': spec.title });
 
-    // Vertical gridlines & X-axis numeric tick labels
+    // Top-left sweet spot shading
+    const sweetW = Number.isFinite(spec.refX) ? Math.max(40, xOf(spec.refX) - pad.left) : plotW * 0.5;
+    const sweetH = Number.isFinite(spec.refY) ? Math.max(30, yOf(spec.refY) - pad.top) : plotH * 0.5;
+    svg.appendChild(sEl('rect', { x: pad.left, y: pad.top, width: sweetW.toFixed(1), height: sweetH.toFixed(1), fill: 'var(--green-soft)', opacity: '0.45' }));
+    svg.appendChild(sEl('text', { x: pad.left + 8, y: pad.top + 15, fill: 'var(--green)', 'font-size': '10.5', 'font-weight': '650' }, spec.sweetSpot));
+
+    if (spec.diagonal) {
+      const d0 = Math.max(minX, minY);
+      const d1 = Math.min(maxX, maxY);
+      if (d1 > d0) {
+        svg.appendChild(sEl('line', { x1: xOf(d0).toFixed(1), y1: yOf(d0).toFixed(1), x2: xOf(d1).toFixed(1), y2: yOf(d1).toFixed(1), stroke: 'var(--border-strong)', 'stroke-dasharray': '2,4', opacity: '0.7' }));
+      }
+    }
+
+    if (Number.isFinite(spec.refX)) {
+      const rx = xOf(spec.refX);
+      svg.appendChild(sEl('line', { x1: rx.toFixed(1), y1: pad.top, x2: rx.toFixed(1), y2: H - pad.bottom, stroke: 'var(--border-strong)', 'stroke-dasharray': '4,3' }));
+      svg.appendChild(sEl('text', { x: (rx + 4).toFixed(1), y: H - pad.bottom - 5, fill: 'var(--text-muted)', 'font-size': '10', 'font-family': 'var(--font-mono)' }, spec.refXLabel));
+    }
+    if (Number.isFinite(spec.refY)) {
+      const ry = yOf(spec.refY);
+      svg.appendChild(sEl('line', { x1: pad.left, y1: ry.toFixed(1), x2: W - pad.right, y2: ry.toFixed(1), stroke: 'var(--border-strong)', 'stroke-dasharray': '4,3' }));
+      svg.appendChild(sEl('text', { x: W - pad.right - 4, y: (ry - 5).toFixed(1), 'text-anchor': 'end', fill: 'var(--text-muted)', 'font-size': '10', 'font-family': 'var(--font-mono)' }, spec.refYLabel));
+    }
+
     for (let k = 0; k <= 5; k++) {
       const val = minX + (k / 5) * (maxX - minX);
       const x = xOf(val);
-      svg += `<line x1="${x.toFixed(1)}" y1="${pad.top}" x2="${x.toFixed(1)}" y2="${H - pad.bottom}" stroke="var(--border)" stroke-dasharray="2,3" opacity="0.65" />`;
-      svg += `<text x="${x.toFixed(1)}" y="${(H - pad.bottom + 14).toFixed(1)}" text-anchor="${k === 5 ? 'end' : k === 0 ? 'start' : 'middle'}" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">${Math.round(val)}%</text>`;
+      svg.appendChild(sEl('line', { x1: x.toFixed(1), y1: pad.top, x2: x.toFixed(1), y2: H - pad.bottom, stroke: 'var(--border)', 'stroke-dasharray': '2,3', opacity: '0.65' }));
+      svg.appendChild(sEl('text', { x: x.toFixed(1), y: (H - pad.bottom + 14).toFixed(1), 'text-anchor': k === 5 ? 'end' : k === 0 ? 'start' : 'middle', fill: 'var(--text-muted)', 'font-size': '10', 'font-family': 'var(--font-mono)' }, spec.fmtX(val)));
     }
-
     for (let k = 0; k <= 4; k++) {
       const val = minY + (k / 4) * (maxY - minY);
       const y = yOf(val);
-      svg += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-dasharray="2,3" />`;
-      svg += `<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="10.5" font-family="var(--font-mono)">${val.toFixed(1)}%</text>`;
+      svg.appendChild(sEl('line', { x1: pad.left, y1: y.toFixed(1), x2: W - pad.right, y2: y.toFixed(1), stroke: 'var(--border)', 'stroke-dasharray': '2,3' }));
+      svg.appendChild(sEl('text', { x: pad.left - 8, y: (y + 4).toFixed(1), 'text-anchor': 'end', fill: 'var(--text-muted)', 'font-size': '10.5', 'font-family': 'var(--font-mono)' }, spec.fmtY(val)));
     }
 
-    svg += `<text x="${(pad.left + plotW / 2).toFixed(1)}" y="${H - 4}" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">Downside Capture Ratio % (Lower = Better Crash Protection · Hover any dot for details)</text>`;
-    svg += `<text x="14" y="${(pad.top + plotH / 2).toFixed(1)}" text-anchor="middle" transform="rotate(-90 14 ${(pad.top + plotH / 2).toFixed(1)})" fill="var(--text-muted)" font-size="11">Median Rolling 3Y CAGR</text>`;
+    svg.appendChild(sEl('text', { x: (pad.left + plotW / 2).toFixed(1), y: H - 4, 'text-anchor': 'middle', fill: 'var(--text-muted)', 'font-size': '10.5' }, spec.xLabel));
+    const midY = (pad.top + plotH / 2).toFixed(1);
+    svg.appendChild(sEl('text', { x: 14, y: midY, 'text-anchor': 'middle', transform: `rotate(-90 14 ${midY})`, fill: 'var(--text-muted)', 'font-size': '11' }, spec.yLabel));
 
-    // Smart label collision avoidance: when dense (>12 funds), label only Direct Index + top 3 + extreme defensive/return outliers,
-    // and check collisions against both previously placed labels AND plotted dot centers (100% of dots remain hoverable!)
     const dense = pts.length > 12;
-    const coords = pts.map((p) => ({
-      cx: xOf(p.metrics.downsideCapture),
-      cy: yOf(p.metrics.roll3Y.median * 100),
-    }));
-
+    const coords = pts.map((p) => ({ cx: xOf(spec.getX(p)), cy: yOf(spec.getY(p)) }));
     let bestDefIdx = -1;
     let bestRetIdx = -1;
     pts.forEach((p, i) => {
       if (p.fund.status !== 'active') return;
-      if (bestDefIdx === -1 || p.metrics.downsideCapture < pts[bestDefIdx].metrics.downsideCapture) bestDefIdx = i;
-      if (bestRetIdx === -1 || p.metrics.roll3Y.median > pts[bestRetIdx].metrics.roll3Y.median) bestRetIdx = i;
+      if (bestDefIdx === -1 || spec.getX(p) < spec.getX(pts[bestDefIdx])) bestDefIdx = i;
+      if (bestRetIdx === -1 || spec.getY(p) > spec.getY(pts[bestRetIdx])) bestRetIdx = i;
     });
 
     const placedBoxes = [];
@@ -371,9 +532,13 @@
     const collidesDot = (bx, by, bw, bh, selfIdx) =>
       coords.some((c, j) => j !== selfIdx && c.cx >= bx - 7 && c.cx <= bx + bw + 7 && c.cy >= by - 7 && c.cy <= by + bh + 7);
 
-    // Draw all dots first, then crisp non-colliding labels on top
-    let dotsSvg = '';
-    let labelsSvg = '';
+    const dotsGroup = sEl('g');
+    const labelsGroup = sEl('g');
+    const tipEl = hEl('div', { class: 'chart-tooltip hidden', role: 'status', 'aria-live': 'polite' });
+
+    const makeTipRow = (k, v, valCls) =>
+      hEl('div', { class: 'ct-row' }, [hEl('span', null, k), hEl('strong', { class: `mono${valCls ? ' ' + valCls : ''}` }, v)]);
+
     pts.forEach((p, idx) => {
       const { cx, cy } = coords[idx];
       let fill = 'var(--accent)';
@@ -381,7 +546,44 @@
       else if (p.fund.isIndex) fill = 'var(--green)';
       else if (p.metrics.isClosetIndexer) fill = 'var(--amber)';
 
-      dotsSvg += `<circle class="scatter-dot" data-pt="${idx}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${p.fund.isIndex ? 6.5 : 5.2}" fill="${fill}" stroke="var(--bg-surface)" stroke-width="1.4" style="cursor:pointer" />`;
+      const dot = sEl('circle', {
+        class: 'scatter-dot',
+        cx: cx.toFixed(1),
+        cy: cy.toFixed(1),
+        r: p.fund.isIndex ? '6.5' : '5.2',
+        fill,
+        stroke: 'var(--bg-surface)',
+        'stroke-width': '1.4',
+        style: 'cursor:pointer',
+      });
+
+      const show = (ev) => {
+        const xv = spec.getX(p);
+        const yv = spec.getY(p);
+        const hasBer = p.fund.terVerified !== false && Number.isFinite(p.fund.ber) && p.fund.ber > 0;
+        const feeStr = p.fund.terVerified === false
+          ? 'Unverified'
+          : hasBer && Math.abs(p.fund.ter - p.fund.ber) >= 0.05
+            ? `${p.fund.ber.toFixed(2)}% BER (${p.fund.ter.toFixed(2)}% TER)`
+            : `${p.fund.ter.toFixed(2)}%`;
+        const beatStr = p.metrics.roll3Y && Number.isFinite(p.metrics.roll3Y.beatRatePct) ? `${p.metrics.roll3Y.beatRatePct.toFixed(0)}%` : '—';
+        tipEl.replaceChildren(
+          hEl('div', { class: 'ct-head' }, p.fund.name),
+          makeTipRow(spec.yName, spec.fmtY(yv), 'val-pos'),
+          makeTipRow(spec.xName, spec.fmtX(xv)),
+          makeTipRow('Roll 3Y Beat Rate', beatStr),
+          makeTipRow('Direct BER / TER', feeStr)
+        );
+        tipEl.classList.remove('hidden');
+        positionTooltip(tipEl, container, ev.clientX, ev.clientY);
+      };
+      dot.addEventListener('pointerenter', show);
+      dot.addEventListener('pointermove', show);
+      dot.addEventListener('pointerleave', () => tipEl.classList.add('hidden'));
+      if (typeof opts.onPointClick === 'function') {
+        dot.addEventListener('click', () => opts.onPointClick(p.fund.code));
+      }
+      dotsGroup.appendChild(dot);
 
       const shortName = p.fund.name.split(' ').slice(0, 3).join(' ');
       const flipLeft = cx > W - 175;
@@ -392,50 +594,167 @@
       const boxY = cy - 8;
       let showLabel = !dense || p.fund.isIndex || idx < 3 || idx === bestDefIdx || idx === bestRetIdx;
       if (showLabel && (boxX < pad.left + 2 || boxX + estW > W - pad.right - 2)) showLabel = false;
-      if (showLabel && (collidesLabel(boxX, boxY, estW, 14) || collidesDot(boxX, boxY, estW, 14, idx))) {
-        showLabel = false;
-      }
+      if (showLabel && (collidesLabel(boxX, boxY, estW, 14) || collidesDot(boxX, boxY, estW, 14, idx))) showLabel = false;
       if (showLabel) {
         placedBoxes.push({ x: boxX, y: boxY, w: estW, h: 14 });
-        labelsSvg += `<text class="scatter-label" x="${lblX.toFixed(1)}" y="${(cy + 3.5).toFixed(1)}" text-anchor="${anchor}" fill="var(--text-secondary)" font-size="10" style="pointer-events:none">${esc(shortName)}</text>`;
+        labelsGroup.appendChild(sEl('text', { class: 'scatter-label', x: lblX.toFixed(1), y: (cy + 3.5).toFixed(1), 'text-anchor': anchor, fill: 'var(--text-secondary)', 'font-size': '10', style: 'pointer-events:none' }, shortName));
       }
     });
-    svg += dotsSvg + labelsSvg;
+    svg.appendChild(dotsGroup);
+    svg.appendChild(labelsGroup);
 
-    container.innerHTML = `
-      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Downside capture vs rolling 3Y return scatter plot">
-        ${svg}
-      </svg>
-      <div class="chart-tooltip hidden" role="status" aria-live="polite"></div>
-      <div class="chart-legend">
-        <span class="legend-item"><span class="legend-dot" style="background:var(--green)"></span>Direct Index Fund</span>
-        <span class="legend-item"><span class="legend-dot" style="background:var(--accent)"></span>Active Scheme</span>
-        <span class="legend-item"><span class="legend-dot" style="background:var(--amber)"></span>Closet Indexer Flag</span>
-        <span class="legend-item"><span class="legend-dot" style="background:var(--red)"></span>Merged / Wound Up</span>
-      </div>
-    `;
+    const legend = hEl('div', { class: 'chart-legend' }, [
+      ['var(--green)', 'Direct Index Fund'],
+      ['var(--accent)', 'Active Scheme'],
+      ['var(--amber)', 'Closet Indexer Flag'],
+      ['var(--red)', 'Merged / Wound Up'],
+    ].map(([c, lbl]) => hEl('span', { class: 'legend-item' }, [hEl('span', { class: 'legend-dot', style: { background: c } }), lbl])));
 
-    const tipEl = container.querySelector('.chart-tooltip');
-    container.querySelectorAll('.scatter-dot').forEach((dot) => {
-      const p = pts[parseInt(dot.dataset.pt, 10)];
-      if (!p) return;
-      const show = (ev) => {
-        const feeStr = p.fund.terVerified === false ? 'Unverified' : `${p.fund.ter.toFixed(2)}%`;
-        const beatStr = p.metrics.roll3Y && Number.isFinite(p.metrics.roll3Y.beatRatePct) ? `${p.metrics.roll3Y.beatRatePct.toFixed(0)}%` : '—';
-        tipEl.innerHTML = `
-          <div class="ct-head">${esc(p.fund.name)}</div>
-          <div class="ct-row"><span>Rolling 3Y Median</span><strong class="mono val-pos">${(p.metrics.roll3Y.median * 100).toFixed(1)}%</strong></div>
-          <div class="ct-row"><span>Downside Capture</span><strong class="mono">${p.metrics.downsideCapture.toFixed(0)}%</strong></div>
-          <div class="ct-row"><span>Roll 3Y Beat Rate</span><strong class="mono">${beatStr}</strong></div>
-          <div class="ct-row"><span>Direct TER</span><strong class="mono">${esc(feeStr)}</strong></div>
-        `;
-        tipEl.classList.remove('hidden');
-        positionTooltip(tipEl, container, ev.clientX, ev.clientY);
-      };
-      dot.addEventListener('pointerenter', show);
-      dot.addEventListener('pointermove', show);
-      dot.addEventListener('pointerleave', () => tipEl.classList.add('hidden'));
+    container.replaceChildren(svg, tipEl, legend);
+  }
+
+  /**
+   * Underwater Drawdown Chart (0% at top down to minDD) using strict safe DOM construction.
+   * Accepts either (container, fundPts, benchPts, options) or options.series = [{ label, color, dashed?, points }].
+   */
+  function renderDrawdownChart(container, fundPts, benchPts, options) {
+    const opts = options || {};
+    const series = Array.isArray(opts.series) && opts.series.length
+      ? opts.series.filter((s) => s.points && s.points.length >= 2)
+      : [
+          ...(fundPts && fundPts.length >= 2 ? [{ label: opts.fundLabel || 'Fund', color: 'var(--red)', fill: true, points: fundPts }] : []),
+          ...(benchPts && benchPts.length >= 2 ? [{ label: opts.benchLabel || 'Benchmark', color: 'var(--text-secondary)', dashed: true, points: benchPts }] : []),
+        ];
+
+    if (!series.length) {
+      container.replaceChildren(hEl('div', { class: 'micro-note' }, 'Insufficient history to draw underwater drawdown curve.'));
+      return;
+    }
+
+    const W = 680;
+    const H = opts.height || 240;
+    const pad = { top: 18, right: 20, bottom: 34, left: 60 };
+    const plotW = W - pad.left - pad.right;
+    const plotH = H - pad.top - pad.bottom;
+
+    let minY = -0.02;
+    for (const s of series) {
+      for (const pt of s.points) {
+        if (Number.isFinite(pt.value) && pt.value < minY) minY = pt.value;
+      }
+    }
+    minY = Math.max(-0.98, minY * 1.08);
+    const maxY = 0;
+
+    const xOf = (idx, len) => pad.left + (len > 1 ? (idx / (len - 1)) * plotW : 0);
+    const yOf = (val) => pad.top + ((maxY - val) / (maxY - minY || 1)) * plotH;
+
+    const svg = sEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': opts.ariaLabel || 'Underwater drawdown chart' });
+
+    // Y gridlines (0% down to minY)
+    const yTicks = 4;
+    for (let k = 0; k <= yTicks; k++) {
+      const val = (k / yTicks) * minY;
+      const y = yOf(val);
+      svg.appendChild(sEl('line', {
+        x1: pad.left, y1: y.toFixed(1), x2: W - pad.right, y2: y.toFixed(1),
+        stroke: k === 0 ? 'var(--border-strong)' : 'var(--border)',
+        'stroke-dasharray': k === 0 ? null : '3,3',
+      }));
+      svg.appendChild(sEl('text', {
+        x: pad.left - 8, y: (y + 4).toFixed(1), 'text-anchor': 'end',
+        fill: 'var(--text-muted)', 'font-size': '10.5', 'font-family': 'var(--font-mono)',
+      }, `${(val * 100).toFixed(0)}%`));
+    }
+
+    const refPts = series[0].points;
+    const xTickCount = Math.min(5, refPts.length - 1);
+    for (let k = 0; k <= xTickCount; k++) {
+      const idx = Math.round((k / Math.max(1, xTickCount)) * (refPts.length - 1));
+      svg.appendChild(sEl('text', {
+        x: xOf(idx, refPts.length).toFixed(1), y: H - 10,
+        'text-anchor': k === xTickCount ? 'end' : 'middle',
+        fill: 'var(--text-muted)', 'font-size': '10.5', 'font-family': 'var(--font-mono)',
+      }, refPts[idx].date.slice(0, 7)));
+    }
+
+    const focusDots = [];
+    series.forEach((s) => {
+      const pts = s.points;
+      const lineD = pts.map((pt, i) => `${i === 0 ? 'M' : 'L'}${xOf(i, pts.length).toFixed(1)},${yOf(pt.value).toFixed(1)}`).join(' ');
+      if (s.fill) {
+        const y0 = yOf(0).toFixed(1);
+        const areaD = `${lineD} L${xOf(pts.length - 1, pts.length).toFixed(1)},${y0} L${xOf(0, pts.length).toFixed(1)},${y0} Z`;
+        svg.appendChild(sEl('path', { d: areaD, fill: s.color, 'fill-opacity': '0.13' }));
+      }
+      svg.appendChild(sEl('path', {
+        d: lineD, fill: 'none', stroke: s.color, 'stroke-width': s.fill ? '2.0' : '1.7',
+        'stroke-dasharray': s.dashed ? '5,4' : null, 'stroke-linejoin': 'round',
+      }));
+      const dot = sEl('circle', { cx: '0', cy: '0', r: '4.4', fill: s.color, stroke: 'var(--bg-surface)', 'stroke-width': '1.8', style: 'display:none' });
+      focusDots.push(dot);
     });
+
+    const crossEl = sEl('line', { x1: '0', y1: pad.top, x2: '0', y2: H - pad.bottom, stroke: 'var(--border-strong)', 'stroke-width': '1.2', 'stroke-dasharray': '3,3', style: 'display:none' });
+    svg.appendChild(crossEl);
+    focusDots.forEach((d) => svg.appendChild(d));
+    const hitEl = sEl('rect', { x: pad.left, y: pad.top, width: plotW, height: plotH, fill: 'transparent', style: 'cursor:crosshair' });
+    svg.appendChild(hitEl);
+
+    const tipEl = hEl('div', { class: 'chart-tooltip hidden', role: 'status', 'aria-live': 'polite' });
+    const legend = hEl('div', { class: 'chart-legend' }, series.map((s) => {
+      const worst = Math.min(...s.points.map((p) => p.value));
+      const cur = s.points[s.points.length - 1].value;
+      return hEl('span', { class: 'legend-item' }, [
+        hEl('span', { class: 'legend-dot', style: { background: s.color } }),
+        hEl('strong', null, s.label),
+        ' ',
+        hEl('span', { class: 'mono' }, `(Now ${(cur * 100).toFixed(1)}% · Max ${(worst * 100).toFixed(1)}%)`),
+      ]);
+    }));
+
+    container.replaceChildren(svg, tipEl, legend);
+
+    function handleMove(ev) {
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width) return;
+      const svgX = ((ev.clientX - rect.left) / rect.width) * W;
+      const ratio = Math.max(0, Math.min(1, (svgX - pad.left) / plotW));
+      const idx = Math.round(ratio * (refPts.length - 1));
+      const x = xOf(idx, refPts.length);
+      crossEl.setAttribute('x1', x.toFixed(1));
+      crossEl.setAttribute('x2', x.toFixed(1));
+      crossEl.style.display = '';
+
+      const nodes = [hEl('div', { class: 'ct-head' }, refPts[idx].date.slice(0, 7))];
+      series.forEach((s, si) => {
+        const sIdx = Math.min(s.points.length - 1, Math.round((idx / Math.max(1, refPts.length - 1)) * (s.points.length - 1)));
+        const pt = s.points[sIdx];
+        if (pt && Number.isFinite(pt.value)) {
+          focusDots[si].setAttribute('cx', xOf(sIdx, s.points.length).toFixed(1));
+          focusDots[si].setAttribute('cy', yOf(pt.value).toFixed(1));
+          focusDots[si].style.display = '';
+          nodes.push(hEl('div', { class: 'ct-row' }, [
+            hEl('span', { class: 'ct-lbl' }, [hEl('span', { class: 'legend-dot', style: { background: s.color } }), s.label]),
+            hEl('strong', { class: `mono ${pt.value < -0.001 ? 'val-neg' : 'val-pos'}` }, `${(pt.value * 100).toFixed(1)}%`),
+          ]));
+        } else {
+          focusDots[si].style.display = 'none';
+        }
+      });
+      tipEl.replaceChildren(...nodes);
+      tipEl.classList.remove('hidden');
+      positionTooltip(tipEl, container, ev.clientX, ev.clientY);
+    }
+
+    function hide() {
+      crossEl.style.display = 'none';
+      focusDots.forEach((d) => { d.style.display = 'none'; });
+      tipEl.classList.add('hidden');
+    }
+    hitEl.addEventListener('pointermove', handleMove);
+    hitEl.addEventListener('pointerdown', handleMove);
+    hitEl.addEventListener('pointerleave', hide);
   }
 
   /**
@@ -558,10 +877,12 @@
   }
 
   root.MFCharts = {
+    SCATTER_PRESETS,
     fmtInrShort,
     fmtInrExact,
     renderFanChart,
     renderLineChart,
+    renderDrawdownChart,
     renderSignalIcChart,
     renderScatterChart,
   };

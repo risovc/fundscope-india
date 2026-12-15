@@ -17,6 +17,7 @@ Usage (run from inside your fundscope-india repo folder on Mac):
 
 from __future__ import annotations
 
+import argparse
 import csv
 import http.cookiejar
 import json
@@ -156,15 +157,42 @@ def fetch_chunk(opener: urllib.request.OpenerDirector, index_name: str, start_st
     return {}
 
 
+def load_existing_csv(path: str) -> dict[str, float]:
+    rows: dict[str, float] = {}
+    if not os.path.isfile(path):
+        return rows
+    with open(path, "r", encoding="utf-8-sig", newline="") as fp:
+        reader = csv.reader(fp)
+        for raw in reader:
+            if len(raw) < 2:
+                continue
+            dt = parse_nse_date(raw[0])
+            if not dt:
+                continue
+            try:
+                val = float(raw[1].replace(",", "").strip())
+                if val > 0:
+                    rows[dt] = round(val, 4)
+            except ValueError:
+                continue
+    return rows
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Fetch Official NSE TRI daily history CSVs")
+    parser.add_argument("--incremental", action="store_true", help="Only fetch the last 2 years and merge into existing CSVs")
+    args = parser.parse_args()
+
     os.makedirs(OUT_DIR, exist_ok=True)
     opener = make_opener()
-    windows = build_yearly_windows(start_year=2013)
-    print(f"Fetching Official NSE Total Returns Index (TRI) across {len(windows)} yearly windows (2013 -> today)...\n", flush=True)
+    start_year = max(2013, date.today().year - 1) if args.incremental else 2013
+    windows = build_yearly_windows(start_year=start_year)
+    print(f"Fetching Official NSE Total Returns Index (TRI) across {len(windows)} yearly windows ({start_year} -> today)...\n", flush=True)
 
     succeeded = 0
     for filename, name_candidates in INDICES:
-        merged: dict[str, float] = {}
+        out_path = os.path.join(OUT_DIR, filename)
+        merged: dict[str, float] = load_existing_csv(out_path) if args.incremental else {}
         active_name = name_candidates[0]
 
         # Probe latest full year to confirm exact NSE dropdown spelling
@@ -191,7 +219,6 @@ def main() -> int:
             time.sleep(0.6)
 
         sorted_dates = sorted(merged.keys())
-        out_path = os.path.join(OUT_DIR, filename)
         with open(out_path, "w", encoding="utf-8", newline="") as fp:
             writer = csv.writer(fp)
             writer.writerow(["Date", "TRI"])

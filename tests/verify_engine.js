@@ -191,7 +191,7 @@ check('Walk-Forward Backtest runs cleanly across ALL 7 categories (SIP & Lump Su
       assert.ok(Number.isFinite(s.medianXirrNet), `${cat.id}/${s.id} XIRR NaN`);
       assert.ok(s.medianFinalValue > 0, `${cat.id}/${s.id} final value <= 0`);
     }
-    assert.ok(res.signalIC.length === 8);
+    assert.strictEqual(res.signalIC.length, 15, `Expected 15 signals, got ${res.signalIC.length}`);
   }
 });
 
@@ -609,6 +609,130 @@ check('Consistent BER fee measure across ALL categories + realistic Small Cap in
   copy.benchmarks[scCat.benchmarkId].source = 'official_nse_tri';
   const wfSc = E.runWalkForwardBacktest(copy, { categoryId: 'Small Cap', horizonYears: 5, applyTaxes: false });
   assert.ok(wfSc.config.indexAnnualDragPct >= 0.70, `Expected Small Cap index drag >=0.70%/yr, got ${wfSc.config.indexAnnualDragPct}`);
+});
+
+check('v3.0 Institutional ratios: Calmar, Martin, Pain, Omega, Treynor, M², Tail, Capture, Consistency & Rolling IQR', () => {
+  const fc = dataset.funds.find((f) => f.code === 'FC_ACT_01');
+  const bench = dataset.benchmarks.NIFTY500_TRI.navs;
+  const m = E.computeFundMetrics(fc, bench, dataset.dates, dataset.dates.length - 1);
+  for (const k of [
+    'calmar', 'calmarFull', 'martinRatio', 'painIndex', 'painRatio', 'omegaRatio',
+    'treynor', 'mSquared', 'mSquaredAlpha', 'captureRatio', 'captureSpread',
+    'var95', 'cvar95', 'tailRatio', 'battingAvgPct', 'positiveMonthsPct',
+    'gainLossRatio', 'worstMonth', 'bestMonth', 'maxWinStreak', 'maxLossStreak',
+    'currentDD', 'currentUnderwaterMonths', 'pctMonthsUnderwater', 'recoveryFactor',
+  ]) {
+    assert.ok(Number.isFinite(m[k]), `Expected finite ${k}, got ${m[k]}`);
+  }
+  assert.ok(m.cvar95 <= m.var95 + 1e-12, `CVaR (${m.cvar95}) must be <= VaR (${m.var95})`);
+  assert.ok(m.currentDD <= 0, `currentDD must be <= 0, got ${m.currentDD}`);
+  assert.ok(m.omegaRatio > 0, `omegaRatio must be > 0, got ${m.omegaRatio}`);
+  assert.ok(m.battingAvgPct >= 0 && m.battingAvgPct <= 100);
+  assert.ok(Number.isFinite(m.roll3Y.iqr) && m.roll3Y.iqr >= 0);
+  assert.ok(Number.isFinite(m.roll3Y.pctAbove12) && m.roll3Y.pctAbove12 >= 0 && m.roll3Y.pctAbove12 <= 100);
+});
+
+check('v3.0 Rolling SIP XIRR matches computeXIRR closely across positive & negative 3Y windows', () => {
+  const fc = dataset.funds.find((f) => f.code === 'FC_ACT_01');
+  const bench = dataset.benchmarks.NIFTY500_TRI.navs;
+  const sip = E.computeRollingSipStats(fc.navs, bench, dataset.dates, 36, dataset.dates.length - 1);
+  assert.ok(sip && sip.windows >= 50 && sip.series.length === sip.windows);
+  // Cross-check the last 3Y SIP window against exact computeXIRR
+  const lastPt = sip.series[sip.series.length - 1];
+  const endIdx = dataset.dates.indexOf(lastPt.date);
+  const startIdx = endIdx - 36;
+  const cf = [];
+  let units = 0;
+  for (let k = startIdx; k < endIdx; k++) {
+    cf.push({ date: dataset.dates[k], amount: -10000 });
+    units += 10000 / fc.navs[k];
+  }
+  cf.push({ date: dataset.dates[endIdx], amount: units * fc.navs[endIdx] });
+  const exact = E.computeXIRR(cf);
+  assert.ok(Math.abs(lastPt.fund - exact) < 0.0025, `fastSip ${lastPt.fund} vs exact ${exact}`);
+});
+
+check('v3.0 Drawdown series starts at 0 and stays <= 0; peer percentiles stay in [0, 100]', () => {
+  const fc = dataset.funds.find((f) => f.code === 'FC_ACT_01');
+  const bench = dataset.benchmarks.NIFTY500_TRI.navs;
+  const last = dataset.dates.length - 1;
+  const dd = E.computeDrawdownSeries(fc.navs, bench, dataset.dates, last);
+  assert.strictEqual(dd.fund[0].value, 0);
+  assert.ok(dd.fund.every((p) => p.value <= 1e-12 && p.value > -1));
+
+  const peers = dataset.funds
+    .filter((f) => f.category === 'Flexi Cap')
+    .map((f) => E.computeFundMetrics(f, bench, dataset.dates, last))
+    .filter(Boolean);
+  const pct = E.computePeerPercentiles(peers[0], peers);
+  for (const [k, v] of Object.entries(pct)) {
+    if (v !== null) assert.ok(v >= 0 && v <= 100, `Percentile ${k}=${v} out of bounds`);
+  }
+});
+
+check('v3.0 Regular vs. Direct calculator & SWP sustainability simulator', () => {
+  const rd = E.simulateRegularVsDirect({
+    mode: 'sip', amount: 15000, stepUpPct: 10, horizonYears: 15,
+    grossCagrPct: 13, directTerPct: 0.6, regularTerPct: 1.6,
+  });
+  assert.ok(rd.directVal > rd.regularVal && rd.wealthLost > 500000, `Expected >5L lost, got ${rd.wealthLost}`);
+  assert.ok(Math.abs(rd.wealthLost - (rd.extraCommissionPaid + rd.lostCompounding)) < 1);
+
+  const rdLs = E.simulateRegularVsDirect({ mode: 'lumpsum', amount: 500000, horizonYears: 10, directTerPct: 0.5, regularTerPct: 1.5 });
+  assert.strictEqual(rdLs.curveDir[0].value, 500000);
+
+  const swpSafe = E.simulateSWP({ corpus: 10000000, monthlyWithdrawal: 35000, inflationPct: 6, horizonYears: 15, expectedCagrPct: 10, taxClass: 'equity' });
+  assert.strictEqual(swpSafe.survivalRatePct, 100);
+  assert.ok(swpSafe.medianEnding > 0 && swpSafe.medianTax > 0);
+
+  const n500 = dataset.benchmarks.NIFTY500_TRI.navs.filter((v) => Number.isFinite(v) && v > 0);
+  const swpHist = E.simulateSWP({ corpus: 10000000, monthlyWithdrawal: 60000, inflationPct: 6, horizonYears: 8, historicalNavs: n500 });
+  assert.strictEqual(swpHist.mode, 'historical');
+  assert.ok(swpHist.cohorts >= 10 && swpHist.survivalRatePct >= 0 && swpHist.survivalRatePct <= 100);
+});
+
+check('v3.0 Portfolio X-Ray & proxyFrom benchmark drag avoidance & Sec 50AA debt loss', () => {
+  const xray = E.analyzePortfolioXRay(dataset, [
+    { code: 'FC_ACT_05', weightPct: 50 }, // closet indexer
+    { code: 'LC_IDX_01', weightPct: 30 },
+    { code: 'SD_ACT_01', weightPct: 20 },
+  ], { totalValueInr: 1000000 });
+  assert.ok(xray.healthScore >= 15 && xray.healthScore <= 100);
+  assert.ok(Number.isFinite(xray.weightedBer) && xray.weightedBer > 0);
+  assert.ok(Number.isFinite(xray.diversificationRatio) && xray.diversificationRatio >= 0.99);
+  assert.ok(Number.isFinite(xray.effectiveBets) && xray.effectiveBets >= 1);
+  assert.ok(xray.issues.some((i) => /Closet Indexer/i.test(i.title)));
+
+  // proxyFrom stops deducting annual index drag on trailing bridged months
+  const copy = JSON.parse(JSON.stringify(dataset));
+  const fcCat = copy.categories.find((c) => c.id === 'Flexi Cap');
+  for (const f of copy.funds) { if (f.category === 'Flexi Cap' && f.isIndex) f.navs = f.navs.map(() => null); }
+  const bNoProxy = copy.benchmarks[fcCat.benchmarkId];
+  bNoProxy.source = 'official_nse_tri';
+  delete bNoProxy.proxyFrom;
+  const bt1 = E.backtrackFund(copy, { fundCode: 'FC_ACT_01', entryDate: '2020-01-01', mode: 'lumpsum', amount: 100000, applyTaxes: false });
+  bNoProxy.proxyFrom = '2020-01-01';
+  const bt2 = E.backtrackFund(copy, { fundCode: 'FC_ACT_01', entryDate: '2020-01-01', mode: 'lumpsum', amount: 100000, applyTaxes: false });
+  assert.ok(bt2.idxSim.finalNetValue > bt1.idxSim.finalNetValue, 'proxyFrom should avoid double-deducting drag');
+
+  // Sec 50AA: debt bought >= 2023-04-01 held 30m realizing a loss is STCL and offsets subsequent STCG!
+  const dates = [];
+  for (let m = 0; m <= 36; m++) {
+    const y = 2023 + Math.floor((m + 4) / 12);
+    const mo = ((m + 4) % 12) + 1;
+    dates.push(`${y}-${String(mo).padStart(2, '0')}-01`); // starts 2023-05-01
+  }
+  const debtNav = dates.map((_, i) => (i < 30 ? 100 : 80)); // -20% after 30m
+  const eqNav = dates.map((_, i) => (i <= 30 ? 100 : 100 + (i - 30) * 5)); // +30% in 6m (STCG)
+  const fD = { code: 'D50', taxClass: 'debt', isIndex: false, exitLoadPct: 0, exitLoadMonths: 0, navs: debtNav };
+  const fE = { code: 'E50', taxClass: 'equity', isIndex: true, exitLoadPct: 0, exitLoadMonths: 0, navs: eqNav };
+  const sched = dates.map((_, i) => (i < 30 ? [fD] : [fE]));
+  const sim = E.simulatePortfolioPath({
+    dates, startIdx: 0, endIdx: 36, schedule: sched,
+    mode: 'lumpsum', amount: 100000, taxSlabPct: 30, applyTaxes: true, applyExitLoad: false,
+    exitLoadPct: 0, exitLoadMonths: 0, taxRegime: 'current',
+  });
+  assert.ok(sim.totalLossesOffset > 15000, `Expected Sec 50AA STCL offset against STCG (>15k), got ${sim.totalLossesOffset}`);
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed.`);
