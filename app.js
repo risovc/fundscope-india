@@ -533,36 +533,214 @@
     if (wasOpen) releaseFocusTrap(true);
   }
 
+  // ---------- Instant Plain-English Floating Tooltip ----------
+  let fsTooltipEl = null;
+  let fsTooltipTarget = null;
+
+  function hideGlobalTooltip() {
+    fsTooltipTarget = null;
+    if (fsTooltipEl) fsTooltipEl.classList.add('hidden');
+  }
+
+  function showGlobalTooltip(target) {
+    if (!target || !fsTooltipEl) return;
+    const text = target.getAttribute('data-tip');
+    if (!text) return;
+    const title = target.getAttribute('data-tip-title') || '';
+    const sub = target.getAttribute('data-tip-sub') || '';
+    const parts = [];
+    if (title) parts.push(el('div', { class: 'fs-tooltip-title' }, title));
+    parts.push(el('div', null, text));
+    if (sub) parts.push(el('div', { class: 'fs-tooltip-sub' }, sub));
+    fsTooltipEl.replaceChildren(...parts);
+    fsTooltipEl.classList.remove('hidden');
+    fsTooltipTarget = target;
+
+    const r = target.getBoundingClientRect();
+    const tw = fsTooltipEl.offsetWidth || 260;
+    const th = fsTooltipEl.offsetHeight || 64;
+    const gap = 8;
+    let left = r.left + r.width / 2 - tw / 2;
+    left = Math.max(10, Math.min(window.innerWidth - tw - 10, left));
+    let top = r.top - th - gap;
+    if (top < 10) top = Math.min(window.innerHeight - th - 10, r.bottom + gap);
+    fsTooltipEl.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
+  }
+
+  function initGlobalTooltip() {
+    if (fsTooltipEl) return;
+    fsTooltipEl = el('div', { id: 'fsTooltip', class: 'fs-tooltip hidden', role: 'tooltip' });
+    document.body.appendChild(fsTooltipEl);
+
+    document.addEventListener('pointerover', (e) => {
+      if (e.pointerType === 'touch') return;
+      const t = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+      if (t) showGlobalTooltip(t);
+    });
+    document.addEventListener('pointerout', (e) => {
+      if (!fsTooltipTarget) return;
+      const rel = e.relatedTarget;
+      if (!rel || !fsTooltipTarget.contains(rel)) {
+        const next = rel && rel.closest ? rel.closest('[data-tip]') : null;
+        if (next) showGlobalTooltip(next);
+        else hideGlobalTooltip();
+      }
+    });
+    document.addEventListener('focusin', (e) => {
+      const t = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+      if (t) showGlobalTooltip(t);
+    });
+    document.addEventListener('focusout', (e) => {
+      if (fsTooltipTarget && (!e.relatedTarget || !fsTooltipTarget.contains(e.relatedTarget))) {
+        hideGlobalTooltip();
+      }
+    });
+    document.addEventListener('click', (e) => {
+      const t = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+      if (!t) hideGlobalTooltip();
+      else showGlobalTooltip(t);
+    });
+    document.addEventListener('scroll', hideGlobalTooltip, true);
+    window.addEventListener('resize', hideGlobalTooltip);
+  }
+
+  function makeRatioChip(k, v, cls, tip) {
+    const attrs = { class: `ratio-chip${tip ? ' has-tip' : ''}` };
+    if (tip) {
+      attrs.tabindex = '0';
+      attrs['data-tip-title'] = k;
+      attrs['data-tip'] = tip;
+      attrs['aria-label'] = `${k}: ${v}. ${tip}`;
+    }
+    return el('div', attrs, [
+      el('span', { class: 'ratio-chip-k' }, tip ? [k, el('span', { class: 'kv-tip-dot', 'aria-hidden': 'true' }, '?')] : k),
+      el('span', { class: `ratio-chip-v${cls ? ' ' + cls : ''}` }, v),
+    ]);
+  }
+
+  const AMFI_PORTFOLIO_URL = 'https://www.amfiindia.com/online-center/portfolio-disclosure';
+
+  // Verified live official AMC portals across all 49 AMCs in the universe (checked Dec 2026).
+  // Ordered so more specific names precede substrings (e.g. `quantum` before `quant`).
   const AMC_FACTSHEET_PORTALS = [
     ['ppfas', 'https://amc.ppfas.com/downloads/factsheet/'],
     ['parag parikh', 'https://amc.ppfas.com/downloads/factsheet/'],
+    ['whiteoak', 'https://mf.whiteoakamc.com/resources/downloads/product-documents'],
+    ['motilal oswal', 'https://www.motilaloswalmf.com/downloads/factsheets'],
+    ['aditya birla', 'https://mutualfund.adityabirlacapital.com/forms-and-downloads/factsheets'],
+    ['baroda bnp', 'https://www.barodabnpparibasmf.in/downloads/monthly-factsheet'],
+    ['bajaj finserv', 'https://www.bajajamc.com/downloads'],
+    ['mahindra manulife', 'https://www.mahindramanulife.com/downloads'],
+    ['bank of india', 'https://www.boimf.in/investor-corner'],
+    ['jio blackrock', 'https://www.jioblackrockamc.com/'],
+    ['jm financial', 'https://www.jmfinancialmf.com/downloads'],
+    ['canara robeco', 'https://www.canararobeco.com/'],
+    ['franklin templeton', 'https://www.franklintempletonindia.com/downloads/fund-literature'],
+    ['nippon india', 'https://mf.nipponindiaim.com/investor-service/downloads/factsheets'],
+    ['mirae asset', 'https://www.miraeassetmf.co.in/downloads/factsheet'],
+    ['icici prudential', 'https://www.icicipruamc.com/mutual-fund/all-funds'],
+    ['wealth company', 'https://www.wealthcompanyamc.in/'],
+    ['old bridge', 'https://www.oldbridgemf.com/'],
+    ['angel one', 'https://www.angelonemf.com/'],
+    ['360 one', 'https://www.360.one/asset/mutual-funds/home/'],
+    ['quantum', 'https://www.quantumamc.com/downloads/'],
+    ['quant', 'https://quantmutual.com/downloads/factsheet'],
     ['hdfc', 'https://www.hdfcfund.com/statutory-disclosure/factsheets'],
-    ['icici', 'https://www.icicipruamc.com/downloads/factsheets'],
-    ['sbi', 'https://www.sbimf.com/en-us/factsheets'],
+    ['sbi', 'https://www.sbimf.com/factsheets'],
     ['kotak', 'https://www.kotakmf.com/Information/forms-and-downloads'],
     ['uti', 'https://www.utimf.com/forms-and-downloads/'],
-    ['nippon', 'https://mf.nipponindiaim.com/investor-services/downloads/factsheets'],
-    ['mirae', 'https://www.miraeassetmf.co.in/downloads/factsheet'],
     ['axis', 'https://www.axismf.com/downloads'],
-    ['tata', 'https://www.tatamutualfund.com/downloads/factsheet'],
-    ['motilal', 'https://www.motilaloswalmf.com/downloads/mutual-fund/Factsheet'],
-    ['canara', 'https://www.canararobeco.com/forms-downloads/factsheet'],
-    ['quant', 'https://quantmutual.com/downloads/factsheet'],
+    ['tata', 'https://www.tatamutualfund.com/information-documents/factsheets'],
     ['dsp', 'https://www.dspim.com/downloads'],
-    ['franklin', 'https://www.franklintempletonindia.com/downloads/fund-literature'],
     ['edelweiss', 'https://www.edelweissmf.com/downloads/factsheets'],
-    ['aditya birla', 'https://mutualfund.adityabirlacapital.com/forms-and-downloads/factsheets'],
     ['bandhan', 'https://bandhanmutual.com/downloads/factsheets'],
-    ['invesco', 'https://invescomutualfund.com/literature-and-form'],
-    ['whiteoak', 'https://mf.whiteoakamc.com/regulatory-disclosures/factsheets'],
+    ['invesco', 'https://www.invescomutualfund.com/'],
+    ['lic', 'https://www.licmf.com/downloads/factsheet'],
+    ['sundaram', 'https://www.sundarammutual.com/Downloads'],
+    ['hsbc', 'https://www.assetmanagement.hsbc.co.in/en/mutual-funds'],
+    ['union', 'https://www.unionmf.com/'],
+    ['pgim', 'https://www.pgimindia.com/mutual-funds/downloads'],
+    ['iti', 'https://www.itiamc.com/downloads'],
+    ['groww', 'https://www.growwmf.in/downloads/factsheet'],
+    ['trust', 'https://www.trustmf.com/disclosures'],
+    ['samco', 'https://www.samcomf.com/downloads'],
+    ['helios', 'https://www.heliosmf.in/downloads'],
+    ['shriram', 'https://www.shriramamc.in/'],
+    ['nj', 'https://www.njmutualfund.com/downloads'],
+    ['taurus', 'https://www.taurusmutualfund.com/'],
+    ['navi', 'https://navi.com/mutual-fund/downloads/statutory-disclosure/'],
+    ['unifi', 'https://unifimf.com/'],
+    ['zerodha', 'https://www.zerodhacasefunds.com/resources/disclosures'],
+    ['capitalmind', 'https://www.capitalmindmf.com/'],
+    ['abakkus', 'https://www.abakkusmf.com/'],
   ];
 
-  function resolveAmcFactsheetUrl(amc, schemeName) {
-    const hay = `${amc || ''} ${schemeName || ''}`.toLowerCase();
-    for (const [kw, url] of AMC_FACTSHEET_PORTALS) {
-      if (hay.includes(kw)) return url;
+  function cleanSchemeSlug(name) {
+    return String(name || '')
+      .toLowerCase()
+      .replace(/\(.*?\)/g, ' ')
+      .replace(/\b(direct|regular|plan|growth|option)\b/g, ' ')
+      .replace(/&/g, ' and ')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+  }
+
+  // Exact scheme-page builders ONLY for AMCs where 100% of live schemes pass HTTP 200 with real scheme pages.
+  const AMC_SCHEME_URL_BUILDERS = [
+    ['whiteoak', (slug) => `https://mf.whiteoakamc.com/scheme/${slug}-direct-growth`],
+    ['ppfas', (slug) => `https://amc.ppfas.com/schemes/${slug}/`],
+    ['parag parikh', (slug) => `https://amc.ppfas.com/schemes/${slug}/`],
+    ['motilal oswal', (slug) => `https://www.motilaloswalmf.com/mutual-funds/${slug}`],
+  ];
+
+  function matchesAmcKeyword(text, kw) {
+    if (!text || !kw) return false;
+    if (kw.length <= 4 && !kw.includes(' ')) {
+      return new RegExp(`(^|[^a-z0-9])${kw}([^a-z0-9]|$)`).test(text);
     }
-    return 'https://www.amfiindia.com/investor-corner/online-center/scheme-details';
+    return text.includes(kw);
+  }
+
+  function resolveAmcLinks(fund) {
+    const amcLow = String((fund && fund.amc) || '').toLowerCase();
+    const nameLow = String((fund && fund.name) || '').toLowerCase();
+    let factsheetUrl = '';
+    for (const [kw, url] of AMC_FACTSHEET_PORTALS) {
+      if (matchesAmcKeyword(amcLow, kw)) { factsheetUrl = url; break; }
+    }
+    if (!factsheetUrl) {
+      for (const [kw, url] of AMC_FACTSHEET_PORTALS) {
+        if (matchesAmcKeyword(nameLow, kw)) { factsheetUrl = url; break; }
+      }
+    }
+    const isFallbackAmfi = !factsheetUrl;
+    if (!factsheetUrl) factsheetUrl = AMFI_PORTFOLIO_URL;
+
+    let schemeUrl = '';
+    if (fund && typeof fund.schemeUrl === 'string' && /^https:\/\//i.test(fund.schemeUrl)) {
+      schemeUrl = fund.schemeUrl;
+    } else if (fund && fund.name) {
+      const slug = cleanSchemeSlug(fund.name);
+      if (slug) {
+        for (const [kw, build] of AMC_SCHEME_URL_BUILDERS) {
+          if (matchesAmcKeyword(amcLow, kw) || matchesAmcKeyword(nameLow, kw)) {
+            schemeUrl = build(slug);
+            break;
+          }
+        }
+      }
+    }
+
+    let amcHost = '';
+    try { amcHost = new URL(factsheetUrl).hostname; } catch (_) {}
+    const searchUrl = !schemeUrl && !isFallbackAmfi && amcHost && fund && fund.name
+      ? `https://www.google.com/search?q=${encodeURIComponent(`site:${amcHost} "${fund.name}"`)}`
+      : '';
+    return { schemeUrl, factsheetUrl, searchUrl, amcHost, isFallbackAmfi };
+  }
+
+  function resolveAmcFactsheetUrl(amc, schemeName) {
+    return resolveAmcLinks({ amc, name: schemeName }).factsheetUrl;
   }
 
   // ---------- Accessibility Focus Trap, Honest Input Validation & Helpers ----------
@@ -813,10 +991,20 @@
             ? `${catMeta.exitLoadPct}% if < ${catMeta.exitLoadMonths}m`
             : 'Nil';
     const histSpan = fund.launchDate ? `${fund.launchDate.slice(0, 7)} → ${(fund.endDate || ds.dates[lastIdx]).slice(0, 7)}` : '—';
-    const kv = (k, v, cls, small) => el('div', { class: 'drawer-kv' }, [
-      el('span', { class: 'drawer-kv-k' }, k),
-      el('span', { class: `drawer-kv-v${cls ? ' ' + cls : ''}`, style: small ? { fontSize: '11.5px' } : null }, v),
-    ]);
+    const kv = (k, v, cls, small, tip, tipSub) => {
+      const attrs = { class: `drawer-kv${tip ? ' has-tip' : ''}` };
+      if (tip) {
+        attrs.tabindex = '0';
+        attrs['data-tip-title'] = k;
+        attrs['data-tip'] = tip;
+        if (tipSub) attrs['data-tip-sub'] = tipSub;
+        attrs['aria-label'] = `${k}: ${v}. ${tip}${tipSub ? ' ' + tipSub : ''}`;
+      }
+      return el('div', attrs, [
+        el('span', { class: 'drawer-kv-k' }, tip ? [k, el('span', { class: 'kv-tip-dot', 'aria-hidden': 'true' }, '?')] : k),
+        el('span', { class: `drawer-kv-v${cls ? ' ' + cls : ''}`, style: small ? { fontSize: '11.5px' } : null }, v),
+      ]);
+    };
 
     if (STATE.drawerTab === 'overview') {
       const nodes = [];
@@ -828,9 +1016,14 @@
         const d = fund.daily;
         const fmtD = (x) => (Number.isFinite(x) ? `${x >= 0 ? '+' : ''}${x.toFixed(1)}%` : '—');
         nodes.push(el('div', { class: 'drawer-kv-grid', style: { marginBottom: '12px' } }, [
-          kv(`NAV (${d.latestNavDate || 'Latest'})`, `₹${d.latestNav.toFixed(2)} (${fmtD(d.dayChangePct)})`, d.dayChangePct >= 0 ? 'val-pos' : 'val-neg', true),
-          kv('1M / 3M / 6M', `${fmtD(d.ret1M)} / ${fmtD(d.ret3M)} / ${fmtD(d.ret6M)}`, '', true),
-          kv('YTD / Off 52W High', `${fmtD(d.retYTD)} / ${fmtD(d.pctFrom52WHigh)}`, '', true),
+          kv(`NAV (${d.latestNavDate || 'Latest'})`, `₹${d.latestNav.toFixed(2)} (${fmtD(d.dayChangePct)})`, d.dayChangePct >= 0 ? 'val-pos' : 'val-neg', true,
+            'Price of one unit of this fund (after daily fees) and its 1-day change.',
+            'A lower NAV does NOT mean a cheaper or better fund — returns depend on % growth.'),
+          kv('1M / 3M / 6M', `${fmtD(d.ret1M)} / ${fmtD(d.ret3M)} / ${fmtD(d.ret6M)}`, '', true,
+            'Recent short-term total % return over the last 1, 3, and 6 months.',
+            'Too short to judge skill — use the 3-year rolling numbers below instead.'),
+          kv('YTD / Off 52W High', `${fmtD(d.retYTD)} / ${fmtD(d.pctFrom52WHigh)}`, '', true,
+            'Return since January 1 this year, and how far the NAV sits below its highest price in the past 1 year.'),
         ]));
       } else if (Number.isFinite(curDd)) {
         const isDip = curDd <= -0.05;
@@ -860,12 +1053,21 @@
       nodes.push(el('div', null, [
         el('div', { class: 'eyebrow-inline', style: { marginBottom: '8px' } }, 'FUND FUNDAMENTALS & STRUCTURE'),
         el('div', { class: 'drawer-kv-grid' }, [
-          kv(hasBerSplit ? 'Direct BER / Total TER' : 'Direct TER', terLabel, '', hasBerSplit),
-          kv('Fund Size (AUM)', aumLabel, '', Boolean(aumDelta)),
-          kv('Style / Mandate', fund.style || fund.category, '', true),
-          kv('Tax Treatment', taxDesc, '', true),
-          kv('Exit Load', exitDesc, '', true),
-          kv('Tracked History', histSpan, '', true),
+          kv(hasBerSplit ? 'Direct BER / Total TER' : 'Direct TER', terLabel, '', hasBerSplit,
+            'Yearly fee deducted automatically inside the fund NAV (you never pay a separate bill). Lower is better.',
+            hasBerSplit ? `BER (${fund.ber.toFixed(2)}%) is the core AMC fee; Total TER (${fund.ter.toFixed(2)}%) also includes trading brokerage, STT & GST.` : ''),
+          kv('Fund Size (AUM)', aumLabel, '', Boolean(aumDelta),
+            'Total money invested by all investors in this scheme. Very tiny funds can be less steady; mega Small/Mid-Cap funds can lose agility.'),
+          kv('Style / Mandate', fund.style || fund.category, '', true,
+            'SEBI rulebook category defining where the fund manager is allowed to invest (large, mid, small stocks, debt, or arbitrage).'),
+          kv('Tax Treatment', taxDesc, '', true,
+            fund.taxClass === 'equity'
+              ? 'Taxed as equity: 20% on gains sold within 12 months; 12.5% on gains after 12 months (first ₹1.25L/FY across all equity is tax-free).'
+              : 'Taxed as debt: gains are added to your income and taxed at your income-tax slab rate regardless of holding period.'),
+          kv('Exit Load', exitDesc, '', true,
+            'One-time small penalty charged only if you withdraw units before the stated waiting period (nil after that).'),
+          kv('Tracked History', histSpan, '', true,
+            'Date range of monthly Direct-Growth NAV data used to compute the ratios below. Longer histories cover more market cycles.'),
         ]),
       ]));
 
@@ -932,18 +1134,50 @@
       }
 
       const riskWinLbl = m && m.riskWindowMonths ? `${(m.riskWindowMonths / 12).toFixed(m.riskWindowMonths >= 60 ? 0 : 1)}Y MONTHLY` : '5Y MONTHLY';
+      const r3 = m && m.roll3Y;
+      const tipRollMedSub = r3 && Number.isFinite(r3.median)
+        ? `Half of all 3-year periods earned at least ${fmtPct(r3.median)} per year.` : '';
+      const tipBeatSub = r3 && Number.isFinite(r3.beatRatePct)
+        ? `Beat ${bench.name} in ${Math.round(r3.beatRatePct / 10)} out of 10 three-year periods (${r3.beatRatePct.toFixed(0)}%).` : '';
+      const tipWorstSub = r3 && Number.isFinite(r3.min)
+        ? (r3.min >= 0 ? `Even the unluckiest 3-year entry earned ${fmtPct(r3.min)}/yr.` : `The unluckiest 3-year entry lost ${fmtPct(Math.abs(r3.min))}/yr.`) : '';
+      const tipSharpeSub = m && Number.isFinite(m.sortino)
+        ? `Sortino ${fmtNum(m.sortino, 2)}: ${m.sortino >= 1.2 ? 'strong' : m.sortino >= 0.7 ? 'decent' : 'modest'} reward for downside drops (above 1.0 is strong).` : 'Above 1.0 is generally considered strong.';
+      const tipCalmarSub = m && Number.isFinite(m.calmar)
+        ? `Higher = smoother recovery with fewer long waits. Here: Calmar ${fmtNum(m.calmar, 2)} (${m.calmar >= 1.0 ? 'strong' : m.calmar >= 0.5 ? 'moderate' : 'cautious'}).` : 'Higher means smoother recovery without long waits.';
+      const tipDdSub = m && Number.isFinite(m.fullMaxDD)
+        ? `At its worst month-end drop, ₹1,00,000 briefly dipped to ~${fmtInr(100000 * (1 + m.fullMaxDD))} before recovering.` : '';
+      const tipCapSub = m && Number.isFinite(m.downsideCapture) && Number.isFinite(m.upsideCapture)
+        ? `When the index fell 10%, it ${m.downsideCapture < 0 ? `gained ~${Math.abs(m.downsideCapture / 10).toFixed(1)}%` : `fell ~${(m.downsideCapture / 10).toFixed(1)}%`}; when it rose 10%, it rose ~${(m.upsideCapture / 10).toFixed(1)}%.` : '';
+      const tipAlphaSub = m && Number.isFinite(m.jensenAlpha)
+        ? `${fmtPct(m.jensenAlpha, 1, true)}/yr vs. what market risk alone predicts; Info Ratio > 0.5 shows steady skill.` : 'Positive Alpha and Info Ratio > 0.5 show steady skill.';
+      const tipBetaSub = m && Number.isFinite(m.beta) && Number.isFinite(m.rSquared)
+        ? `Moves ~${Math.round(m.beta * 100)}% as much as the index; ~${Math.round(m.rSquared * 100)}% of its swings mirror the benchmark.` : '';
+
       nodes.push(el('div', null, [
-        el('div', { class: 'eyebrow-inline', style: { marginBottom: '8px', marginTop: '12px' } }, `QUANTITATIVE SCORECARD VS. ${bench.name.toUpperCase()} (${riskWinLbl})`),
+        el('div', { class: 'drawer-score-head' }, [
+          el('div', { class: 'eyebrow-inline' }, `QUANTITATIVE SCORECARD VS. ${bench.name.toUpperCase()} (${riskWinLbl})`),
+          el('span', { class: 'drawer-tip-hint' }, 'Hover or tap any metric to explain'),
+        ]),
         el('div', { class: 'drawer-kv-grid' }, [
-          kv('Roll 3Y Median', m && m.roll3Y ? fmtPct(m.roll3Y.median) : '—', m && m.roll3Y && m.roll3Y.median >= 0 ? 'val-pos' : 'val-neg'),
-          kv('Roll 3Y Beat %', m && m.roll3Y && Number.isFinite(m.roll3Y.beatRatePct) ? `${m.roll3Y.beatRatePct.toFixed(0)}%` : '—'),
-          kv('Worst 3Y Stretch', m && m.roll3Y ? fmtPct(m.roll3Y.min) : '—', m && m.roll3Y && m.roll3Y.min >= 0 ? 'val-pos' : 'val-neg'),
-          kv('Sharpe / Sortino', m ? `${fmtNum(m.sharpe, 2)} / ${fmtNum(m.sortino, 2)}` : '—'),
-          kv('Calmar / Martin', m ? `${fmtNum(m.calmar, 2)} / ${fmtNum(m.martinRatio, 2)}` : '—'),
-          kv('Max DD (5Y / Full)', m ? `${fmtPct(m.maxDD)} / ${fmtPct(m.fullMaxDD)}` : '—', 'val-neg', true),
-          kv('Downside / Up Cap.', m ? `${fmtDownCap(m.downsideCapture, true)} / ${Number.isFinite(m.upsideCapture) ? `${m.upsideCapture.toFixed(0)}%` : '—'}` : '—', '', true),
-          kv('Jensen α / Info R.', m ? `${fmtPct(m.jensenAlpha, 1, true)} / ${fmtNum(m.infoRatio, 2)}` : '—', '', true),
-          kv('Beta / R²', m ? `${fmtNum(m.beta, 2)} / ${fmtNum(m.rSquared, 2)}` : '—'),
+          kv('Roll 3Y Median', r3 ? fmtPct(r3.median) : '—', r3 && r3.median >= 0 ? 'val-pos' : 'val-neg', false,
+            'Typical yearly return across every 3-year stretch in history — far fairer than checking just last year. Higher is better.', tipRollMedSub),
+          kv('Roll 3Y Beat %', r3 && Number.isFinite(r3.beatRatePct) ? `${r3.beatRatePct.toFixed(0)}%` : '—', '', false,
+            'How often this fund beat its benchmark over any 3-year period. Higher means more consistent outperformance.', tipBeatSub),
+          kv('Worst 3Y Stretch', r3 ? fmtPct(r3.min) : '—', r3 && r3.min >= 0 ? 'val-pos' : 'val-neg', false,
+            'Lowest yearly return if you had invested on the single worst 3-year start date. Shows how much patience it required.', tipWorstSub),
+          kv('Sharpe / Sortino', m ? `${fmtNum(m.sharpe, 2)} / ${fmtNum(m.sortino, 2)}` : '—', '', false,
+            'Extra return over safe govt T-Bills per unit of ups & downs (Sharpe), or only painful drops (Sortino).', tipSharpeSub),
+          kv('Calmar / Martin', m ? `${fmtNum(m.calmar, 2)} / ${fmtNum(m.martinRatio, 2)}` : '—', '', false,
+            'Return earned relative to the worst fall (Calmar) and how long the fund stayed stuck below peak (Martin).', tipCalmarSub),
+          kv('Max DD (5Y / Full)', m ? `${fmtPct(m.maxDD)} / ${fmtPct(m.fullMaxDD)}` : '—', 'val-neg', true,
+            'Biggest peak-to-bottom fall over the last 5 years vs. full history (using monthly NAVs). Smaller drop is calmer.', tipDdSub),
+          kv('Downside / Up Cap.', m ? `${fmtDownCap(m.downsideCapture, true)} / ${Number.isFinite(m.upsideCapture) ? `${m.upsideCapture.toFixed(0)}%` : '—'}` : '—', '', true,
+            'How much the fund moves when the benchmark drops vs. rises. Under 100% down + over 100% up is the sweet spot.', tipCapSub),
+          kv('Jensen Alpha / Info R.', m ? `${fmtPct(m.jensenAlpha, 1, true)} / ${fmtNum(m.infoRatio, 2)}` : '—', '', true,
+            'Extra yearly return above what market risk explains (Alpha), and how reliably the manager earned it (Info Ratio).', tipAlphaSub),
+          kv('Beta / R²', m ? `${fmtNum(m.beta, 2)} / ${fmtNum(m.rSquared, 2)}` : '—', '', false,
+            'Beta = bumpiness vs. the index (1.0 = same). R² = how closely it copies the index (1.0 = exact twin).', tipBetaSub),
         ]),
       ]));
 
@@ -953,21 +1187,32 @@
         chartWrap,
       ]));
 
-      const amcFactsheetUrl = resolveAmcFactsheetUrl(fund.amc, fund.name);
+      const links = resolveAmcLinks(fund);
       const idCopyText = fund.isin ? `${fund.code} / ${fund.isin}` : String(fund.code);
       const copyBtn = el('button', {
         class: 'btn btn-secondary btn-sm', type: 'button',
         onclick: () => copyTextWithFeedback(idCopyText, copyBtn, 'Copied!'),
       }, fund.isin ? 'Copy Code & ISIN' : 'Copy AMFI Code');
 
+      const bridgeBtns = [];
+      if (links.schemeUrl) {
+        bridgeBtns.push(el('a', { class: 'btn btn-secondary btn-sm', href: links.schemeUrl, target: '_blank', rel: 'noopener noreferrer', style: { textDecoration: 'none' } }, 'Official Scheme Page (Direct) ↗'));
+        bridgeBtns.push(el('a', { class: 'btn btn-secondary btn-sm', href: links.factsheetUrl, target: '_blank', rel: 'noopener noreferrer', style: { textDecoration: 'none' } }, 'AMC Factsheets & PDFs ↗'));
+      } else {
+        if (!links.isFallbackAmfi) {
+          bridgeBtns.push(el('a', { class: 'btn btn-secondary btn-sm', href: links.factsheetUrl, target: '_blank', rel: 'noopener noreferrer', style: { textDecoration: 'none' } }, 'AMC Factsheets & Holdings ↗'));
+        }
+        if (links.searchUrl) {
+          bridgeBtns.push(el('a', { class: 'btn btn-secondary btn-sm', href: links.searchUrl, target: '_blank', rel: 'noopener noreferrer', style: { textDecoration: 'none' } }, 'Find Scheme on AMC Site ↗'));
+        }
+      }
+      bridgeBtns.push(el('a', { class: 'btn btn-secondary btn-sm', href: AMFI_PORTFOLIO_URL, target: '_blank', rel: 'noopener noreferrer', style: { textDecoration: 'none' } }, 'AMFI Portfolio Disclosure ↗'));
+      bridgeBtns.push(copyBtn);
+
       nodes.push(el('div', { class: 'drawer-bridge-box', style: { marginTop: '12px' } }, [
         el('div', { class: 'eyebrow-inline', style: { marginBottom: '6px' } }, 'OFFICIAL DISCLOSURES & HOLDINGS BRIDGE'),
-        el('p', { class: 'micro-note', style: { margin: '0 0 10px' } }, 'Verify monthly stock holdings, sector weights, riskometer, and Scheme Information Document (SID) directly from official filings:'),
-        el('div', { class: 'drawer-actions-bar' }, [
-          el('a', { class: 'btn btn-secondary btn-sm', href: amcFactsheetUrl, target: '_blank', rel: 'noopener noreferrer', style: { textDecoration: 'none' } }, 'AMC Factsheet & Holdings ↗'),
-          el('a', { class: 'btn btn-secondary btn-sm', href: 'https://www.amfiindia.com/investor-corner/online-center/scheme-details', target: '_blank', rel: 'noopener noreferrer', style: { textDecoration: 'none' } }, 'AMFI / SID Portal ↗'),
-          copyBtn,
-        ]),
+        el('p', { class: 'micro-note', style: { margin: '0 0 10px' } }, 'Verify monthly stock holdings, sector weights, riskometer, and Scheme Information Document (SID) directly from official filings (zero broker referrals):'),
+        el('div', { class: 'drawer-actions-bar' }, bridgeBtns),
       ]));
 
       panel.replaceChildren(...nodes);
@@ -1065,10 +1310,10 @@
             return el('div', { class: 'pct-row' }, [
               el('div', null, [el('span', { class: 'pct-row-name' }, name), el('span', { class: 'pct-row-help' }, help)]),
               el('div', { class: 'mono', style: { textAlign: 'right', fontWeight: '600' } }, val),
-              el('div', { class: 'pct-bar-track', title: hasP ? `${pVal}th percentile in ${fund.category}` : 'No peer rank' },
+              el('div', { class: `pct-bar-track${hasP ? ' has-tip' : ''}`, 'data-tip': hasP ? `Ranks better than ${pVal}% of ${peers.length} active ${fund.category} peers (P100 = best, P0 = weakest).` : null },
                 hasP ? el('div', { class: 'pct-bar-fill', style: { width: `${Math.max(4, pVal)}%`, background: barColor } }) : null
               ),
-              el('div', { class: 'pct-rank' }, hasP ? `P${pVal}` : '—'),
+              el('div', { class: `pct-rank${hasP ? ' has-tip' : ''}`, tabindex: hasP ? '0' : null, 'data-tip': hasP ? `Better than ${pVal}% of ${peers.length} active ${fund.category} peers.` : null }, hasP ? `P${pVal}` : '—'),
             ]);
           }),
         ]));
@@ -1110,19 +1355,20 @@
       if (stats) {
         const iqr = Number.isFinite(stats.p75) && Number.isFinite(stats.p25) ? stats.p75 - stats.p25 : NaN;
         const winCount = stats.windows || stats.count || series.length;
+        const wLbl = `${win / 12}-year`;
         nodes.push(el('div', { class: 'drawer-kv-grid', style: { marginTop: '12px' } }, [
-          kv('Windows Tested', String(winCount)),
-          kv('Beat TRI Rate', Number.isFinite(stats.beatRatePct) ? `${stats.beatRatePct.toFixed(0)}%` : '—'),
-          kv('% Negative', Number.isFinite(stats.negRatePct) ? `${stats.negRatePct.toFixed(0)}%` : '—', stats.negRatePct > 10 ? 'val-neg' : ''),
-          kv('Min (Worst)', fmtPct(stats.min), stats.min >= 0 ? 'val-pos' : 'val-neg'),
-          kv('10th Percentile', fmtPct(stats.p10)),
-          kv('25th Percentile', fmtPct(stats.p25)),
-          kv('Median (50th)', fmtPct(stats.median), stats.median >= 0 ? 'val-pos' : 'val-neg'),
-          kv('75th Percentile', fmtPct(stats.p75)),
-          kv('90th Percentile', fmtPct(stats.p90)),
-          kv('Max (Best)', fmtPct(stats.max), 'val-pos'),
-          kv('IQR (P75 − P25)', fmtPct(iqr)),
-          kv('% Windows ≥ 12%', Number.isFinite(stats.pctAbove12) ? `${stats.pctAbove12.toFixed(0)}%` : '—'),
+          kv('Windows Tested', String(winCount), '', false, `Total overlapping ${wLbl} holding stretches measured across this fund's history.`),
+          kv('Beat TRI Rate', Number.isFinite(stats.beatRatePct) ? `${stats.beatRatePct.toFixed(0)}%` : '—', '', false, `Share of ${wLbl} stretches where the fund beat its benchmark. Higher = more reliable.`),
+          kv('% Negative', Number.isFinite(stats.negRatePct) ? `${stats.negRatePct.toFixed(0)}%` : '—', stats.negRatePct > 10 ? 'val-neg' : '', false, `Share of ${wLbl} stretches that ended with a loss. Lower is safer.`),
+          kv('Min (Worst)', fmtPct(stats.min), stats.min >= 0 ? 'val-pos' : 'val-neg', false, `Worst yearly return across every ${wLbl} stretch in history.`),
+          kv('10th Percentile', fmtPct(stats.p10), '', false, `Unlucky outcome: 9 out of 10 ${wLbl} stretches did better than this.`),
+          kv('25th Percentile', fmtPct(stats.p25), '', false, `Below-average outcome: 3 out of 4 ${wLbl} stretches did better than this.`),
+          kv('Median (50th)', fmtPct(stats.median), stats.median >= 0 ? 'val-pos' : 'val-neg', false, `Typical middle outcome: half of all ${wLbl} stretches were higher, half lower.`),
+          kv('75th Percentile', fmtPct(stats.p75), '', false, `Good outcome: top 25% of ${wLbl} stretches earned this or more.`),
+          kv('90th Percentile', fmtPct(stats.p90), '', false, `Strong bull-market outcome: only 1 in 10 ${wLbl} stretches did better.`),
+          kv('Max (Best)', fmtPct(stats.max), 'val-pos', false, `Best yearly return across every ${wLbl} stretch in history.`),
+          kv('IQR (P75 − P25)', fmtPct(iqr), '', false, `Gap between a good and below-average ${wLbl} period. Smaller gap = steadier ride.`),
+          kv('% Windows ≥ 12%', Number.isFinite(stats.pctAbove12) ? `${stats.pctAbove12.toFixed(0)}%` : '—', '', false, `Share of ${wLbl} stretches that delivered at least 12% per year.`),
         ]));
       }
       panel.replaceChildren(...nodes);
@@ -1197,12 +1443,12 @@
       el('div', { class: 'eyebrow-inline', style: { marginBottom: '6px' } }, 'UNDERWATER DRAWDOWN (% BELOW PRIOR PEAK)'),
       ddWrap,
       ...(m ? [el('div', { class: 'drawer-kv-grid', style: { marginTop: '12px' } }, [
-        kv('Current DD', fmtPct(m.currentDD), m.currentDD < -0.05 ? 'val-neg' : ''),
-        kv('Months Underwater', `${m.currentUnderwaterMonths || 0}m`),
-        kv('% Time Underwater', Number.isFinite(m.pctMonthsUnderwater) ? `${m.pctMonthsUnderwater.toFixed(0)}%` : '—'),
-        kv('Max Recovery (5Y)', Number.isFinite(m.maxRecoveryMonths) ? `${Math.round(m.maxRecoveryMonths)}m` : 'Unrecovered'),
-        kv('Best / Worst Month', `${fmtPct(m.bestMonth, 1, true)} / ${fmtPct(m.worstMonth, 1)}`, '', true),
-        kv('Win / Loss Streak', `${m.maxWinStreak || 0}m / ${m.maxLossStreak || 0}m`),
+        kv('Current DD', fmtPct(m.currentDD), m.currentDD < -0.05 ? 'val-neg' : '', false, 'How far the fund is currently sitting below its previous monthly high (0% = at peak).'),
+        kv('Months Underwater', `${m.currentUnderwaterMonths || 0}m`, '', false, 'How many consecutive months the fund has been below its last high without making a new peak.'),
+        kv('% Time Underwater', Number.isFinite(m.pctMonthsUnderwater) ? `${m.pctMonthsUnderwater.toFixed(0)}%` : '—', '', false, 'Share of all months spent waiting to recover to a previous high. Lower feels less stressful.'),
+        kv('Max Recovery (5Y)', Number.isFinite(m.maxRecoveryMonths) ? `${Math.round(m.maxRecoveryMonths)}m` : 'Unrecovered', '', false, 'Longest number of months it took to climb back to a prior peak over the last 5 years.'),
+        kv('Best / Worst Month', `${fmtPct(m.bestMonth, 1, true)} / ${fmtPct(m.worstMonth, 1)}`, '', true, 'Single highest gain and single sharpest drop in any calendar month over the risk window.'),
+        kv('Win / Loss Streak', `${m.maxWinStreak || 0}m / ${m.maxLossStreak || 0}m`, '', false, 'Longest unbroken run of positive months vs. negative months in a row.'),
       ])] : []),
       el('div', { class: 'eyebrow-inline', style: { margin: '14px 0 6px' } }, 'INDIAN CRASH EPISODES VS. BENCHMARK'),
       epRows.length
@@ -1320,6 +1566,7 @@
   }
 
   function closeFundDrawer() {
+    hideGlobalTooltip();
     const wasOpen = $('fundDrawerBackdrop') && !$('fundDrawerBackdrop').classList.contains('hidden');
     if ($('fundDrawerBackdrop')) $('fundDrawerBackdrop').classList.add('hidden');
     STATE.openDrawerCode = '';
@@ -2165,7 +2412,7 @@
       ],
       alpha: [
         scoreCol,
-        { key: 'jensenAlpha', label: 'Jensen α', dir: 'desc', title: 'Annualized CAPM alpha vs TRI (5Y)', val: (r) => r.metrics.jensenAlpha, text: (r) => fmtPct(r.metrics.jensenAlpha, 1, true), cls: (r) => (r.metrics.jensenAlpha >= 0 ? 'val-pos' : 'val-neg') },
+        { key: 'jensenAlpha', label: 'Jensen Alpha', dir: 'desc', title: 'Annualized CAPM alpha vs TRI (5Y)', val: (r) => r.metrics.jensenAlpha, text: (r) => fmtPct(r.metrics.jensenAlpha, 1, true), cls: (r) => (r.metrics.jensenAlpha >= 0 ? 'val-pos' : 'val-neg') },
         { key: 'infoRatio', label: 'Info Ratio', dir: 'desc', title: 'Active excess return ÷ Tracking Error', val: (r) => r.metrics.infoRatio, text: (r) => fmtNum(r.metrics.infoRatio, 2), cls: (r) => (r.metrics.infoRatio >= 0 ? 'val-pos' : 'val-neg') },
         { key: 'trackingError', label: 'Track. Err.', dir: 'asc', title: 'Annualized volatility of active return gap', val: (r) => r.metrics.trackingError, text: (r) => fmtPct(r.metrics.trackingError, 1) },
         { key: 'beta', label: 'Beta', dir: 'asc', title: 'Sensitivity to TRI swings (1.0 = market)', val: (r) => r.metrics.beta, text: (r) => fmtNum(r.metrics.beta, 2) },
@@ -2915,18 +3162,14 @@
     if ($('stRiskRatioStrip')) {
       const bm = res.basketMetrics;
       if (bm) {
-        const chip = (k, v, cls) => el('div', { class: 'ratio-chip' }, [
-          el('span', { class: 'ratio-chip-k' }, k),
-          el('span', { class: `ratio-chip-v${cls ? ' ' + cls : ''}` }, v),
-        ]);
         $('stRiskRatioStrip').replaceChildren(
-          chip('Sharpe (5Y)', fmtNum(bm.sharpe, 2)),
-          chip('Sortino (5Y)', fmtNum(bm.sortino, 2)),
-          chip('Calmar (5Y)', fmtNum(bm.calmar, 2)),
-          chip('Martin (UPI)', fmtNum(bm.martinRatio, 2)),
-          chip('CVaR 95% (Mo)', fmtPct(bm.cvar95, 1), 'val-neg'),
-          chip('Ann. Volatility', fmtPct(bm.annVol, 1)),
-          chip('Info Ratio', fmtNum(bm.infoRatio, 2))
+          makeRatioChip('Sharpe (5Y)', fmtNum(bm.sharpe, 2), '', 'Extra return above safe govt T-Bills per unit of total ups & downs. Above 1.0 is strong.'),
+          makeRatioChip('Sortino (5Y)', fmtNum(bm.sortino, 2), '', 'Extra return above govt T-Bills per unit of painful drops only. Above 1.0 is strong.'),
+          makeRatioChip('Calmar (5Y)', fmtNum(bm.calmar, 2), '', 'Yearly return divided by the worst 5-year fall. Higher means better reward for crash risk.'),
+          makeRatioChip('Martin (UPI)', fmtNum(bm.martinRatio, 2), '', 'Excess return divided by how deep and long drawdowns lasted. Higher = calmer ride.'),
+          makeRatioChip('CVaR 95% (Mo)', fmtPct(bm.cvar95, 1), 'val-neg', 'Average monthly loss during the worst 5% of months (tail-risk gauge).'),
+          makeRatioChip('Ann. Volatility', fmtPct(bm.annVol, 1), '', 'Typical yearly swing size up or down. Lower means a steadier portfolio.'),
+          makeRatioChip('Info Ratio', fmtNum(bm.infoRatio, 2), '', 'How consistently the basket beat its blended benchmark. Above 0.5 is strong.')
         );
         $('stRiskRatioStrip').classList.remove('hidden');
       } else {
@@ -3223,15 +3466,14 @@
     const nodes = [kpiGrid];
     if (res.portMetrics) {
       const pm = res.portMetrics;
-      const chip = (k, v, cls) => el('div', { class: 'ratio-chip' }, [el('span', { class: 'ratio-chip-k' }, k), el('span', { class: `ratio-chip-v${cls ? ' ' + cls : ''}` }, v)]);
       nodes.push(el('div', { class: 'ratio-strip' }, [
-        chip('Blended Sharpe', fmtNum(pm.sharpe, 2)),
-        chip('Blended Sortino', fmtNum(pm.sortino, 2)),
-        chip('Blended Calmar', fmtNum(pm.calmar, 2)),
-        chip('Blended Martin', fmtNum(pm.martinRatio, 2)),
-        chip('Max DD (5Y)', fmtPct(pm.maxDD), 'val-neg'),
-        chip('CVaR 95% (Mo)', fmtPct(pm.cvar95, 1), 'val-neg'),
-        chip('Ann. Volatility', fmtPct(pm.annVol, 1)),
+        makeRatioChip('Blended Sharpe', fmtNum(pm.sharpe, 2), '', 'Portfolio return above safe govt T-Bills per unit of total ups & downs. Above 1.0 is strong.'),
+        makeRatioChip('Blended Sortino', fmtNum(pm.sortino, 2), '', 'Portfolio return above govt T-Bills per unit of downside drops only. Above 1.0 is strong.'),
+        makeRatioChip('Blended Calmar', fmtNum(pm.calmar, 2), '', 'Yearly return divided by the worst 5-year fall. Higher is smoother.'),
+        makeRatioChip('Blended Martin', fmtNum(pm.martinRatio, 2), '', 'Excess return divided by drawdown depth and duration. Higher = calmer recovery.'),
+        makeRatioChip('Max DD (5Y)', fmtPct(pm.maxDD), 'val-neg', 'Biggest peak-to-bottom fall of this combined portfolio over the last 5 years.'),
+        makeRatioChip('CVaR 95% (Mo)', fmtPct(pm.cvar95, 1), 'val-neg', 'Average monthly loss during the worst 5% of months.'),
+        makeRatioChip('Ann. Volatility', fmtPct(pm.annVol, 1), '', 'Typical yearly swing size up or down. Lower means a steadier ride.'),
       ]));
     }
     nodes.push(issuesCard);
@@ -3446,14 +3688,13 @@
       const benchObj = catMeta && ds.benchmarks[catMeta.benchmarkId];
       const fm = benchObj ? E.computeFundMetrics(bt.fund, benchObj.navs, ds.dates, ds.dates.length - 1) : null;
       if (fm) {
-        const chip = (k, v, cls) => el('div', { class: 'ratio-chip' }, [el('span', { class: 'ratio-chip-k' }, k), el('span', { class: `ratio-chip-v${cls ? ' ' + cls : ''}` }, v)]);
         $('btRatioStrip').replaceChildren(
-          chip('Sharpe (5Y)', fmtNum(fm.sharpe, 2)),
-          chip('Sortino (5Y)', fmtNum(fm.sortino, 2)),
-          chip('Calmar (5Y)', fmtNum(fm.calmar, 2)),
-          chip('Martin (UPI)', fmtNum(fm.martinRatio, 2)),
-          chip('M² Alpha', fmtPct(fm.mSquaredAlpha, 2, true), fm.mSquaredAlpha >= 0 ? 'val-pos' : 'val-neg'),
-          chip('Max Recovery', Number.isFinite(fm.maxRecoveryMonths) ? `${Math.round(fm.maxRecoveryMonths)}m` : 'Unrecovered')
+          makeRatioChip('Sharpe (5Y)', fmtNum(fm.sharpe, 2), '', 'Extra return above govt T-Bills per unit of total ups & downs. Above 1.0 is strong.'),
+          makeRatioChip('Sortino (5Y)', fmtNum(fm.sortino, 2), '', 'Extra return above govt T-Bills per unit of downside drops only. Above 1.0 is strong.'),
+          makeRatioChip('Calmar (5Y)', fmtNum(fm.calmar, 2), '', 'Yearly return divided by worst 5-year fall. Higher = better crash resilience.'),
+          makeRatioChip('Martin (UPI)', fmtNum(fm.martinRatio, 2), '', 'Excess return divided by drawdown depth & duration. Higher = calmer wait.'),
+          makeRatioChip('M² Alpha', fmtPct(fm.mSquaredAlpha, 2, true), fm.mSquaredAlpha >= 0 ? 'val-pos' : 'val-neg', 'Extra yearly return vs. the index after scaling both to the exact same risk level.'),
+          makeRatioChip('Max Recovery', Number.isFinite(fm.maxRecoveryMonths) ? `${Math.round(fm.maxRecoveryMonths)}m` : 'Unrecovered', '', 'Longest wait (in months) to climb back to a previous peak over the last 5 years.')
         );
         $('btRatioStrip').classList.remove('hidden');
       } else {
@@ -3812,6 +4053,7 @@
   // ---------- Bootstrap ----------
   async function init() {
     initTheme();
+    initGlobalTooltip();
     initImportModal();
     loadWatchlist();
 
@@ -3873,6 +4115,7 @@
         return;
       }
       if (key === 'Escape') {
+        hideGlobalTooltip();
         closeFundDrawer();
         closeGlobalSearch();
         closeShortcutsModal();

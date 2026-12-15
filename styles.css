@@ -3076,3 +3076,115 @@ input.input-invalid {
   background: var(--bg-surface-alt);
   font-size: 13px;
 }
+
+/* Instant Plain-English Floating Metric Tooltip */
+.has-tip {
+  cursor: help;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.drawer-kv.has-tip:hover,
+.drawer-kv.has-tip:focus-visible,
+.ratio-chip.has-tip:hover,
+.ratio-chip.has-tip:focus-visible {
+  border-color: var(--accent);
+  background: var(--bg-surface);
+  outline: none;
+}
+
+.drawer-kv.has-tip .drawer-kv-k,
+.ratio-chip.has-tip .ratio-chip-k {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.kv-tip-dot {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1;
+  text-transform: none;
+}
+
+.has-tip:hover .kv-tip-dot,
+.has-tip:focus-visible .kv-tip-dot {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.pct-rank.has-tip {
+  text-decoration: underline dotted var(--border-strong);
+  text-underline-offset: 2px;
+}
+
+.drawer-score-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 12px 0 8px;
+}
+
+.drawer-tip-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.fs-tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 500;
+  max-width: min(300px, calc(100vw - 20px));
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--text-primary);
+  background: #18181B;
+  color: #F4F4F0;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: none;
+}
+
+[data-theme="dark"] .fs-tooltip {
+  background: #F4F4F0;
+  color: #18181B;
+  border-color: #D4D0C8;
+}
+
+.fs-tooltip.hidden {
+  display: none;
+}
+
+.fs-tooltip-title {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  opacity: 0.72;
+  margin-bottom: 3px;
+}
+
+.fs-tooltip-sub {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  font-weight: 500;
+}
+
+[data-theme="dark"] .fs-tooltip-sub {
+  border-top-color: rgba(24, 24, 27, 0.18);
+}
