@@ -145,6 +145,75 @@ class TestSyncPipeline(unittest.TestCase):
         errs2 = sync.validate_universe_payload(payload, prev_active_count=15)
         self.assertTrue(any("extreme monthly jump" in e for e in errs2))
 
+    def test_expanded_sebi_2026_and_index_mapping(self):
+        cases = [
+            # Broad & flagship index funds (incl. Nifty Next 50, Sensex, legacy SBI Nifty Index, Taurus Nifty 50)
+            ("Open Ended Schemes(Other Scheme - Index Funds)", "SBI Nifty Next 50 Index Fund", "Large Cap", "Nifty Next 50 Index", False),
+            ("Open Ended Schemes(Other Scheme - Index Funds)", "SBI NIFTY INDEX FUND", "Large Cap", "Nifty 50 Index", True),
+            ("Open Ended Schemes(Other Scheme - Index Funds)", "Taurus Nifty 50 Index Fund", "Large Cap", "Nifty 50 Index", True),
+            ("Open Ended Schemes(Other Scheme - Index Funds)", "HDFC BSE Sensex Index Fund", "Large Cap", "BSE Sensex Index", False),
+            ("Open Ended Schemes(Index Funds - Equity Funds)", "HDFC NIFTY50 Equal Weight Index Fund", "Large Cap", "Equal-Weight Index", False),
+            ("Open Ended Schemes(Other Scheme - Index Funds)", "Motilal Oswal BSE 1000 Index Fund", "Flexi Cap", "Total Market Index", False),
+            ("Open Ended Schemes(Other Scheme - Index Funds)", "Zerodha CASE Nifty LargeMidcap 250 Index Fund", "Flexi Cap", "LargeMidcap 250 Index", False),
+            ("Open Ended Schemes(Other Scheme - Index Funds)", "UTI Nifty 200 Momentum 30 Index Fund", "Flexi Cap", "Factor / Smart-Beta Index", False),
+            ("Open Ended Schemes(Other Scheme - Index Funds)", "HDFC BSE 500 Index Fund", "Flexi Cap", "BSE 500 Index", False),
+            ("Open Ended Schemes(Index Funds - Equity Funds)", "Motilal Oswal Nifty 500 Index Fund", "Flexi Cap", "Nifty 500 Index", True),
+            ("Open Ended Schemes(Index Funds - Equity Funds)", "Navi Nifty Midsmallcap 400 Index Fund", "Mid Cap", "MidSmallcap 400 Index", False),
+            ("Open Ended Schemes(Other Scheme - Index Funds)", "Motilal Oswal Nifty Microcap 250 Index Fund", "Small Cap", "Microcap 250 Index", False),
+            # Active equity categories mapped into Flexi Cap with normalized styles
+            ("Open Ended Schemes(Equity Scheme - Large Cap Fund)", "Kotak Large Cap Fund", "Large Cap", "Large Cap Fund", False),
+            ("Open Ended Schemes(Equity Schemes - Large & Mid Cap Fund)", "Mirae Asset Large & Midcap Fund", "Flexi Cap", "Large & Mid Cap", False),
+            ("Open Ended Schemes(Equity Schemes - Multi Cap Fund)", "Nippon India Multi Cap Fund", "Flexi Cap", "Multi Cap", False),
+            ("Open Ended Schemes(Equity Scheme - Value Fund)", "ICICI Prudential Value Discovery Fund", "Flexi Cap", "Value / Contra", False),
+            ("Open Ended Schemes(Equity Schemes - Contra Fund)", "SBI Contra Fund", "Flexi Cap", "Value / Contra", False),
+            ("Open Ended Schemes(Equity Schemes - Focused Fund)", "HDFC Focused Fund", "Flexi Cap", "Focused", False),
+            # SEBI 2026 renamed short-term debt headers
+            ("Open Ended Schemes(Income/Debt Oriented Schemes - Short Term Fund)", "HDFC Short Term Debt Fund", "Short Duration Debt", "Short Duration", False),
+            ("Open Ended Schemes(Income/Debt Oriented Schemes - Ultra Short Term Fund)", "SBI Magnum Ultra Short Duration Fund", "Short Duration Debt", "Ultra Short / Low", False),
+            ("Open Ended Schemes(Income/Debt Oriented Schemes - Ultra Short to Short Term Fund)", "ICICI Prudential Savings Fund", "Short Duration Debt", "Ultra Short / Low", False),
+            ("Open Ended Schemes(Income/Debt Oriented Schemes - Money Market Fund)", "Aditya Birla Sun Life Money Manager Fund", "Short Duration Debt", "Money Market", False),
+        ]
+        for hdr, name, exp_cat, exp_style, exp_core in cases:
+            cat = sync.map_sebi_header_to_category(hdr, name)
+            self.assertEqual(cat, exp_cat, f"Failed cat for {hdr} | {name}")
+            is_idx = "index" in hdr.lower()
+            self.assertEqual(sync.normalize_scheme_style(hdr, name, cat, is_idx), exp_style, f"Failed style for {name}")
+            self.assertEqual(sync.is_core_benchmark_index({"name": name, "isIndex": is_idx}, cat), exp_core, f"Failed core for {name}")
+
+        excluded = [
+            ("Open Ended Schemes(Other Scheme - Index Funds)", "360 ONE ELSS Tax Saver Nifty 50 Index Fund"),
+            ("Open Ended Schemes(Other Scheme - Index Funds)", "ICICI Prudential Nifty G-Sec Dec 2030 Index Fund"),
+            ("Open Ended Schemes(Index Funds - Debt Funds)", "HDFC Nifty SDL Oct 2026 Index Fund"),
+            ("Open Ended Schemes(Other Scheme - Index Funds)", "Tata Nifty500 Multicap India Manufacturing 50:30:20 Index Fund"),
+            ("Open Ended Schemes(Other Scheme - Index Funds)", "Tata Nifty500 Multicap Infrastructure 50:30:20 Index Fund"),
+            ("Open Ended Schemes(Other Scheme - Index Funds)", "Motilal Oswal S&P 500 Index Fund"),
+            ("Open Ended Schemes(Other Scheme - Index Funds)", "ICICI Prudential NASDAQ 100 Index Fund"),
+            ("Open Ended Schemes(Equity Scheme - Sectoral/ Thematic)", "ICICI Prudential Technology Fund"),
+            ("Open Ended Schemes(Other Scheme - FoF Domestic)", "Quantum Equity FoF"),
+            ("Open Ended Schemes(Exchange Traded Funds (ETFs) - Equity ETF)", "UTI Nifty 50 ETF"),
+            ("Open Ended Schemes(Income/Debt Oriented Schemes - Long Term Fund)", "HDFC Long Duration Debt Fund"),
+            ("Open Ended Schemes(Income/Debt Oriented Schemes - Medium Term Fund)", "SBI Magnum Medium Duration Fund"),
+        ]
+        for hdr, name in excluded:
+            self.assertIsNone(sync.map_sebi_header_to_category(hdr, name), f"Should exclude {hdr} | {name}")
+
+    def test_benchmark_proxy_prefers_core_index_over_next50_and_factor(self):
+        dates = sync.build_monthly_grid("2026-01", "2026-12")
+        # Core Nifty 50 rises +1% in Dec; Next 50 & Equal Weight spike +15% and +20%
+        core_navs = [100.0] * 11 + [101.0]
+        next_navs = [100.0] * 11 + [115.0]
+        ew_navs = [100.0] * 11 + [120.0]
+        funds = [
+            {"code": "CORE", "name": "UTI Nifty 50 Index Fund", "category": "Large Cap", "isIndex": True, "navs": core_navs},
+            {"code": "NEXT", "name": "SBI Nifty Next 50 Index Fund", "category": "Large Cap", "isIndex": True, "navs": next_navs},
+            {"code": "EW", "name": "DSP Nifty 50 Equal Weight Index Fund", "category": "Large Cap", "isIndex": True, "navs": ew_navs},
+        ]
+        template = {"benchmarks": {"NIFTY50_TRI": {"name": "Nifty 50 TRI"}}}
+        cat = {"id": "Large Cap", "benchmarkId": "NIFTY50_TRI"}
+        res = sync.build_benchmark_series("NIFTY50_TRI", cat, funds, dates, template)
+        dec_ret = res["navs"][-1] / res["navs"][-2] - 1.0
+        self.assertAlmostEqual(dec_ret, 0.01, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

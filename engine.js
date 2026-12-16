@@ -81,15 +81,41 @@
   }
 
   /**
+   * Return true only for plain cap-weighted Direct Index funds tracking the category's core TRI benchmark
+   * (excludes Nifty Next 50, Sensex, Equal-Weight, and factor/smart-beta indices from proxy & anchor defaults).
+   */
+  function isCoreBenchmarkIndex(fund, catId) {
+    if (!fund || !fund.isIndex) return false;
+    const raw = String(fund.name || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    if (!raw) return true;
+    const nc = raw.replace(/\b(nifty|sensex|midcap|smallcap|microcap|midsmallcap|largemidcap|bse)(\d)/g, '$1 $2');
+    if (/\b(equal\s+weight|momentum|quality|low\s+vol|low[\-\s]volatility|value\s+\d+|alpha|flexicap\s+quality|multicap\s+\d+)\b/.test(nc)) {
+      return false;
+    }
+    if (/(next\s+50|sensex|\bbse\b|multicap|largemid|large\s+mid|midsmall|mid\s+small|total\s+market|microcap|\bselect\b|\b1000\b|\b400\b|\b200\b)/.test(nc)) {
+      return false;
+    }
+    if (catId === 'Large Cap') return /\b(nifty\s+50|nifty\s+index\s+fund)\b/.test(nc) && !/\b(100|500)\b/.test(nc);
+    if (catId === 'Flexi Cap') return /\bnifty\s+500\b/.test(nc);
+    if (catId === 'Mid Cap') return /\bmidcap\s+150\b/.test(nc);
+    if (catId === 'Small Cap') return /\bsmallcap\s+250\b/.test(nc);
+    return true;
+  }
+
+  /**
    * Build a realistic investable Direct Index baseline fund from an Official NSE TRI or proxy benchmark.
    * Raw NSE TRI has 0.00% TER and 0.00% tracking error; subtracting realistic Direct Index TER + tracking
    * difference prevents tilting every beat-rate and Strategy Lab verdict against active funds.
    */
   function buildInvestableIndexFund(bench, catMeta, indexFunds, earliestNeededIdx, lastIdx, dates) {
     const catId = catMeta.id;
+    const coreIndexFunds = Array.isArray(indexFunds)
+      ? indexFunds.filter((f) => isCoreBenchmarkIndex(f, catId))
+      : [];
+    const preferredIndexFunds = coreIndexFunds.length ? coreIndexFunds : (indexFunds || []);
     const fullHistoryReal =
-      bench.source !== 'official_nse_tri' && Array.isArray(indexFunds)
-        ? indexFunds.find((f) => isNum(f.navs[earliestNeededIdx]) && isNum(f.navs[lastIdx]))
+      bench.source !== 'official_nse_tri' && preferredIndexFunds.length
+        ? preferredIndexFunds.find((f) => isNum(f.navs[earliestNeededIdx]) && isNum(f.navs[lastIdx]))
         : null;
     if (fullHistoryReal) {
       return {
@@ -103,7 +129,7 @@
     // Calibrate realistic annual drag for raw Official NSE TRI from category cheapest verified Direct Index TER + empirical tracking diff
     let annualDrag = CATEGORY_INDEX_DRAG_ANNUAL[catId] || 0;
     if (bench.source === 'official_nse_tri') {
-      const verifiedIdxTers = (indexFunds || [])
+      const verifiedIdxTers = preferredIndexFunds
         .filter((f) => f.terVerified !== false && isNum(f.ter) && f.ter > 0 && f.ter < 1.0)
         .map((f) => f.ter / 100);
       if (verifiedIdxTers.length) {
@@ -2360,9 +2386,10 @@
         });
       }
 
-      // Always pick up to 1 Low-Cost Direct Index Anchor (if category has one) + top 2 resilient active funds
+      // Always pick up to 1 Low-Cost Direct Index Anchor (preferring plain cap-weighted benchmark trackers) + top 2 resilient active funds
       const picks = [];
-      const bestIndex = ordered.find((r) => r.fund.isIndex);
+      const bestIndex = ordered.find((r) => isCoreBenchmarkIndex(r.fund, slot.category))
+        || ordered.find((r) => r.fund.isIndex);
       const bestActives = ordered.filter((r) => !r.fund.isIndex && !r.metrics.isClosetIndexer);
       const fallbackActives = ordered.filter((r) => !r.fund.isIndex);
 
@@ -2394,7 +2421,9 @@
             `Ultra-low fee (${displayFee.toFixed(2)}% = ₹${feePerLakh}/yr per ₹1 Lakh) — beats most high-fee active funds over long horizons by avoiding cost drag.`
           );
           whyPoints.push(
-            `Zero manager risk or style drift — automatically tracks ${bench.name}.`
+            isCoreBenchmarkIndex(f, slot.category)
+              ? `Zero manager risk or style drift — automatically tracks ${bench.name}.`
+              : `Zero manager risk or style drift — rules-based passive index fund (${f.style || 'Direct Index'}).`
           );
         } else {
           if (m.roll3Y && Number.isFinite(m.roll3Y.beatRatePct)) {

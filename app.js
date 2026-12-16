@@ -449,21 +449,104 @@
     item.run();
   }
 
+  const SEARCH_NOISE_TOKENS = new Set(['direct', 'regular', 'plan', 'growth', 'option', 'fund', 'scheme', 'the', 'mf', 'of']);
+
+  function normalizeSearchText(str) {
+    return String(str == null ? '' : str)
+      .toLowerCase()
+      .replace(/\b(nifty|sensex|midcap|smallcap|microcap|midsmallcap|largemidcap|bse)(\d)/g, '$1 $2')
+      .replace(/&/g, ' and ')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function tokenizeFundQuery(rawQuery) {
+    const norm = normalizeSearchText(rawQuery);
+    if (!norm) return [];
+    const all = norm.split(' ').filter(Boolean);
+    const core = all.filter((t) => !SEARCH_NOISE_TOKENS.has(t));
+    return core.length ? core : all;
+  }
+
+  function buildFundSearchHaystack(f) {
+    if (!f) return '';
+    const base = normalizeSearchText(`${f.name || ''} ${f.amc || ''} ${f.category || ''} ${f.style || ''} ${f.plan || 'direct plan growth option'} ${f.code || ''} ${f.isin || ''}`);
+    const extras = [];
+    if (base.includes('parag parikh') || base.includes('ppfas')) extras.push('ppfas parag parikh');
+    if (base.includes('aditya birla')) extras.push('absl birla');
+    if (base.includes('icici prudential')) extras.push('icici pru');
+    if (base.includes('motilal oswal')) extras.push('motilal');
+    if (base.includes('baroda bnp')) extras.push('bnp');
+    if (base.includes('nippon india')) extras.push('reliance nippon');
+    if (base.includes('large midcap') || base.includes('largemidcap')) extras.push('large and mid cap largemidcap');
+    if (base.includes('mid smallcap') || base.includes('midsmallcap')) extras.push('mid and small cap midsmallcap');
+    if (base.includes('nifty index fund')) extras.push('nifty 50');
+    return extras.length ? `${base} ${extras.join(' ')}` : base;
+  }
+
+  function scoreFundQuery(f, rawQuery) {
+    const normQ = normalizeSearchText(rawQuery);
+    if (!normQ) return 1;
+    const codeNorm = normalizeSearchText(f.code);
+    const isinNorm = normalizeSearchText(f.isin);
+    if (normQ === codeNorm || (isinNorm && normQ === isinNorm)) return 1000;
+    const tokens = tokenizeFundQuery(rawQuery);
+    if (!tokens.length) return 1;
+    const hay = buildFundSearchHaystack(f);
+    for (let i = 0; i < tokens.length; i++) {
+      if (!hay.includes(tokens[i])) return 0;
+    }
+    const nameNorm = normalizeSearchText(f.name);
+    const corePhrase = tokens.join(' ');
+    let score = 100;
+    if (nameNorm === corePhrase) score += 400;
+    else if (nameNorm.startsWith(corePhrase)) score += 250;
+    else if (nameNorm.includes(corePhrase)) score += 160;
+    else if (tokens.every((t) => nameNorm.includes(t))) score += 120;
+    if (f.status === 'active') score += 20;
+    return score;
+  }
+
+  function matchesFundQuery(f, rawQuery) {
+    return scoreFundQuery(f, rawQuery) > 0;
+  }
+
+  function matchesTextQuery(text, rawQuery) {
+    const normQ = normalizeSearchText(rawQuery);
+    if (!normQ) return true;
+    const hay = normalizeSearchText(text);
+    return normQ.split(' ').every((t) => hay.includes(t));
+  }
+
   function renderGlobalSearchResults(rawQ) {
     const ds = STATE.dataset;
     const listEl = $('globalSearchResults');
     const metaEl = $('globalSearchMeta');
     if (!ds || !listEl) return;
-    const q = (rawQ || '').trim().toLowerCase();
+    const q = (rawQ || '').trim();
 
     const allActions = getCommandPaletteActions();
     const matchedActions = q
-      ? allActions.filter((a) => `${a.title} ${a.sub}`.toLowerCase().includes(q)).slice(0, 6)
+      ? allActions.filter((a) => matchesTextQuery(`${a.title} ${a.sub}`, q)).slice(0, 6)
       : allActions.slice(0, 6);
 
-    const matchedFunds = q
-      ? ds.funds.filter((f) => `${f.name} ${f.amc} ${f.category} ${f.code} ${f.isin || ''}`.toLowerCase().includes(q)).slice(0, 12)
-      : ds.funds.filter((f) => f.status === 'active').slice(0, 8);
+    let totalMatchedFunds = 0;
+    let matchedFunds = [];
+    if (q) {
+      const scored = [];
+      for (let i = 0; i < ds.funds.length; i++) {
+        const f = ds.funds[i];
+        const sc = scoreFundQuery(f, q);
+        if (sc > 0) scored.push({ f, sc });
+      }
+      scored.sort((a, b) => (b.sc - a.sc) || a.f.name.localeCompare(b.f.name));
+      totalMatchedFunds = scored.length;
+      matchedFunds = scored.slice(0, 20).map((x) => x.f);
+    } else {
+      matchedFunds = ds.funds.filter((f) => f.status === 'active').slice(0, 8);
+      totalMatchedFunds = matchedFunds.length;
+    }
 
     STATE.cmdItems = [];
     STATE.cmdActiveIdx = 0;
@@ -513,8 +596,11 @@
       nodes.push(el('div', { class: 'micro-note', style: { padding: '12px 0' } }, 'No commands or schemes matched your search.'));
     }
     listEl.replaceChildren(...nodes);
+    const schemeSummary = totalMatchedFunds > matchedFunds.length
+      ? `${matchedFunds.length} of ${totalMatchedFunds} schemes shown`
+      : `${matchedFunds.length} scheme${matchedFunds.length === 1 ? '' : 's'} shown`;
     metaEl.textContent = q
-      ? `${matchedActions.length} command${matchedActions.length === 1 ? '' : 's'} · ${matchedFunds.length} scheme${matchedFunds.length === 1 ? '' : 's'} shown. ↑/↓ to move, Enter to run.`
+      ? `${matchedActions.length} command${matchedActions.length === 1 ? '' : 's'} · ${schemeSummary}. ↑/↓ to move, Enter to run.`
       : `Search ${ds.funds.length} Direct-Growth schemes or jump to any tool. ↑/↓ + Enter, Esc to close.`;
   }
 
@@ -844,22 +930,53 @@
   }
 
   const SUBSTYLE_BUCKETS = {
+    'Large Cap': ['Active Large Cap', 'Nifty 50 Index', 'BSE Sensex Index', 'Nifty Next 50', 'Nifty 100 / Factor'],
+    'Flexi Cap': ['Flexi Cap', 'Large & Mid Cap', 'Multi Cap', 'Value / Contra', 'Focused', 'Broad / Factor Index'],
+    'Mid Cap': ['Active Mid Cap', 'Midcap 150 Index', 'Other Midcap Index'],
+    'Small Cap': ['Active Small Cap', 'Smallcap 250 Index', 'Other Smallcap Index'],
     'Hybrid / BAF': ['Aggressive Hybrid', 'BAF / Dynamic', 'Multi Asset', 'Equity Savings'],
-    'Short Duration Debt': ['Short Duration', 'Corporate Bond', 'Banking & PSU'],
+    'Short Duration Debt': ['Short Duration', 'Ultra Short / Low', 'Money Market', 'Corporate Bond', 'Banking & PSU'],
     'Liquid & Arbitrage': ['Arbitrage', 'Liquid', 'Overnight'],
   };
 
   function resolveSubStyle(fund) {
-    const hay = `${fund.style || ''} ${fund.name || ''}`.toLowerCase();
+    const hay = normalizeSearchText(`${fund.style || ''} ${fund.name || ''}`);
+    if (fund.category === 'Large Cap') {
+      if (!fund.isIndex) return 'Active Large Cap';
+      if (hay.includes('nifty next 50')) return 'Nifty Next 50';
+      if (hay.includes('sensex')) return 'BSE Sensex Index';
+      if (hay.includes('equal weight') || hay.includes('factor') || hay.includes('quality') || hay.includes('low vol') || hay.includes('momentum') || hay.includes('value 20') || hay.includes('nifty 100') || hay.includes('bse 100')) return 'Nifty 100 / Factor';
+      return 'Nifty 50 Index';
+    }
+    if (fund.category === 'Flexi Cap') {
+      if (fund.isIndex) return 'Broad / Factor Index';
+      if (hay.includes('large and mid') || hay.includes('large midcap') || hay.includes('largemidcap')) return 'Large & Mid Cap';
+      if (hay.includes('multi cap') || hay.includes('multicap')) return 'Multi Cap';
+      if (hay.includes('value') || hay.includes('contra')) return 'Value / Contra';
+      if (hay.includes('focused')) return 'Focused';
+      return 'Flexi Cap';
+    }
+    if (fund.category === 'Mid Cap') {
+      if (!fund.isIndex) return 'Active Mid Cap';
+      if (hay.includes('midcap 150') && !hay.includes('momentum') && !hay.includes('quality') && !hay.includes('factor')) return 'Midcap 150 Index';
+      return 'Other Midcap Index';
+    }
+    if (fund.category === 'Small Cap') {
+      if (!fund.isIndex) return 'Active Small Cap';
+      if (hay.includes('smallcap 250') && !hay.includes('momentum') && !hay.includes('quality') && !hay.includes('factor')) return 'Smallcap 250 Index';
+      return 'Other Smallcap Index';
+    }
     if (fund.category === 'Hybrid / BAF') {
       if (hay.includes('equity savings')) return 'Equity Savings';
-      if (hay.includes('multi asset') || hay.includes('multi-asset')) return 'Multi Asset';
+      if (hay.includes('multi asset')) return 'Multi Asset';
       if (hay.includes('balanced advantage') || hay.includes('dynamic asset') || hay.includes('baf')) return 'BAF / Dynamic';
       return 'Aggressive Hybrid';
     }
     if (fund.category === 'Short Duration Debt') {
       if (hay.includes('banking') && hay.includes('psu')) return 'Banking & PSU';
       if (hay.includes('corporate bond')) return 'Corporate Bond';
+      if (hay.includes('money market')) return 'Money Market';
+      if (hay.includes('ultra short') || hay.includes('low duration')) return 'Ultra Short / Low';
       return 'Short Duration';
     }
     if (fund.category === 'Liquid & Arbitrage') {
@@ -1009,27 +1126,33 @@
     if (STATE.drawerTab === 'overview') {
       const nodes = [];
       const curDd = fund.daily && Number.isFinite(fund.daily.pctFromATH)
-        ? fund.daily.pctFromATH / 100
+        ? fund.daily.pctFromATH
         : (m ? m.currentDD : NaN);
 
       if (fund.daily && Number.isFinite(fund.daily.latestNav)) {
         const d = fund.daily;
-        const fmtD = (x) => (Number.isFinite(x) ? `${x >= 0 ? '+' : ''}${x.toFixed(1)}%` : '—');
+        const dayChgStr = Number.isFinite(d.dayChangePct)
+          ? `${d.dayChangePct >= 0 ? '+' : ''}${d.dayChangePct.toFixed(2)}%`
+          : '—';
+        const dayChgCls = Number.isFinite(d.dayChangePct)
+          ? (d.dayChangePct >= 0 ? 'val-pos' : 'val-neg')
+          : '';
+        const fmtDecPct = (x) => fmtPct(x, 1, true);
         nodes.push(el('div', { class: 'drawer-kv-grid', style: { marginBottom: '12px' } }, [
-          kv(`NAV (${d.latestNavDate || 'Latest'})`, `₹${d.latestNav.toFixed(2)} (${fmtD(d.dayChangePct)})`, d.dayChangePct >= 0 ? 'val-pos' : 'val-neg', true,
+          kv(`NAV (${d.latestNavDate || 'Latest'})`, `₹${d.latestNav.toFixed(2)} (${dayChgStr})`, dayChgCls, true,
             'Price of one unit of this fund (after daily fees) and its 1-day change.',
             'A lower NAV does NOT mean a cheaper or better fund — returns depend on % growth.'),
-          kv('1M / 3M / 6M', `${fmtD(d.ret1M)} / ${fmtD(d.ret3M)} / ${fmtD(d.ret6M)}`, '', true,
+          kv('1M / 3M / 6M', `${fmtDecPct(d.ret1M)} / ${fmtDecPct(d.ret3M)} / ${fmtDecPct(d.ret6M)}`, '', true,
             'Recent short-term total % return over the last 1, 3, and 6 months.',
             'Too short to judge skill — use the 3-year rolling numbers below instead.'),
-          kv('YTD / Off 52W High', `${fmtD(d.retYTD)} / ${fmtD(d.pctFrom52WHigh)}`, '', true,
+          kv('YTD / Off 52W High', `${fmtDecPct(d.retYTD)} / ${fmtDecPct(d.pctFrom52WHigh)}`, '', true,
             'Return since January 1 this year, and how far the NAV sits below its highest price in the past 1 year.'),
         ]));
       } else if (Number.isFinite(curDd)) {
         const isDip = curDd <= -0.05;
         nodes.push(el('div', { style: { marginBottom: '10px', display: 'flex', gap: '8px', flexWrap: 'wrap' } }, [
           el('span', { class: `badge ${isDip ? 'badge-amber' : 'badge-green'}` },
-            curDd > -0.005 ? 'At All-Time Monthly Peak' : `${(curDd * 100).toFixed(1)}% off peak (${m.currentUnderwaterMonths || 0}m underwater)`
+            curDd > -0.005 ? 'At All-Time Monthly Peak' : `${(curDd * 100).toFixed(1)}% off peak (${(m && m.currentUnderwaterMonths) || 0}m underwater)`
           ),
           ...(Number.isFinite(fund.berChangeBps) && Math.abs(fund.berChangeBps) >= 2
             ? [el('span', { class: `badge ${fund.berChangeBps > 0 ? 'badge-red' : 'badge-green'}` }, `BER ${fund.berChangeBps > 0 ? '+' : ''}${Math.round(fund.berChangeBps)} bps`)]
@@ -2728,10 +2851,7 @@
     const filtered = ranked.filter((r) => {
       const m = r.metrics; const f = r.fund;
       if (amcFilter && f.amc !== amcFilter) return false;
-      if (searchQuery) {
-        const hay = `${f.name} ${f.amc} ${f.code} ${f.style} ${f.category}`.toLowerCase();
-        if (!hay.includes(searchQuery)) return false;
-      }
+      if (searchQuery && !matchesFundQuery(f, searchQuery)) return false;
       if (Number.isFinite(maxTer)) {
         const effFee = Number.isFinite(m.feeForRank) ? m.feeForRank : f.ter;
         if (f.terVerified === false || effFee > maxTer + 1e-9) return false;
@@ -2844,9 +2964,35 @@
 
     const tbody = $('screenerTbody');
     if (!sorted.length) {
+      const emptyChildren = [
+        el('div', null, 'No schemes match the active search & filter cutoffs in this view.'),
+      ];
+      if (searchQuery && !isAllCats) {
+        const sameCatAllSub = STATE.screenerSubStyle
+          ? rawFundsAll.filter((f) => matchesFundQuery(f, searchQuery)).length
+          : 0;
+        const otherCatMatches = ds.funds.filter((f) => f.category !== catId && (showDead || f.status === 'active') && matchesFundQuery(f, searchQuery)).length;
+        if (sameCatAllSub > 0) {
+          emptyChildren.push(el('div', { style: { marginTop: '10px' } }, el('button', {
+            type: 'button',
+            class: 'btn btn-secondary btn-sm',
+            onclick: () => { STATE.screenerSubStyle = ''; renderScreener(); },
+          }, `Found ${sameCatAllSub} match${sameCatAllSub === 1 ? '' : 'es'} in other ${catId} sub-categories — Show all ${catId} →`)));
+        } else if (otherCatMatches > 0) {
+          emptyChildren.push(el('div', { style: { marginTop: '10px' } }, el('button', {
+            type: 'button',
+            class: 'btn btn-secondary btn-sm',
+            onclick: () => {
+              if ($('scrCategory')) $('scrCategory').value = ALL_CATEGORIES_ID;
+              STATE.screenerSubStyle = '';
+              renderScreener();
+            },
+          }, `Found ${otherCatMatches} matching scheme${otherCatMatches === 1 ? '' : 's'} in other categories — Switch to All Categories →`)));
+        }
+      }
       tbody.replaceChildren(el('tr', null, el('td', {
         colspan: String(cols.length + 4), class: 'micro-note', style: { textAlign: 'center', padding: '20px' },
-      }, 'No schemes match the active search & filter cutoffs. Try loosening or resetting your cutoffs above.')));
+      }, emptyChildren)));
       return;
     }
 
@@ -3501,8 +3647,14 @@
       if (!parts[0]) continue;
       const q = parts[0].toLowerCase();
       const wt = Math.max(1, parseFloat(parts[1]) || 10);
-      const fund = STATE.dataset.funds.find((f) => f.code.toLowerCase() === q)
-        || STATE.dataset.funds.find((f) => f.name.toLowerCase().includes(q));
+      let fund = STATE.dataset.funds.find((f) => f.code.toLowerCase() === q || (f.isin && f.isin.toLowerCase() === q));
+      if (!fund) {
+        let bestSc = 0;
+        for (const cand of STATE.dataset.funds) {
+          const sc = scoreFundQuery(cand, parts[0]);
+          if (sc > bestSc) { bestSc = sc; fund = cand; }
+        }
+      }
       if (fund) {
         parsed.push({ code: fund.code, weightPct: wt });
         sumAmt += wt;
@@ -4091,9 +4243,9 @@
     const ds = STATE.dataset;
     const sel = $('btFundSelect');
     const prev = sel.value;
-    const q = (filterText || '').trim().toLowerCase();
+    const q = (filterText || '').trim();
     const matched = q
-      ? ds.funds.filter((f) => `${f.name} ${f.amc} ${f.code} ${f.category}`.toLowerCase().includes(q))
+      ? ds.funds.filter((f) => matchesFundQuery(f, q))
       : ds.funds;
     const listToShow = matched.length ? matched : ds.funds;
 
@@ -4109,15 +4261,11 @@
       if (!groups.has(f.category)) groups.set(f.category, []);
       groups.get(f.category).push(f);
     }
-    let html = '';
+    const optNodes = [];
     for (const [cat, list] of groups.entries()) {
-      html += `<optgroup label="${esc(cat)}">`;
-      for (const f of list) {
-        html += `<option value="${esc(f.code)}">${esc(f.name)}${f.status !== 'active' ? ' [' + f.status + ']' : ''}</option>`;
-      }
-      html += '</optgroup>';
+      optNodes.push(el('optgroup', { label: cat }, list.map((f) => el('option', { value: f.code }, `${f.name}${f.status !== 'active' ? ` [${f.status}]` : ''}`))));
     }
-    sel.innerHTML = html;
+    sel.replaceChildren(...optNodes);
     if (prev && listToShow.some((f) => f.code === prev)) sel.value = prev;
     else if (listToShow.length) {
       const def = !q ? (listToShow.find((f) => f.code === 'FC_ACT_01') || listToShow[0]) : listToShow[0];
@@ -4180,7 +4328,27 @@
     initImportModal();
     loadWatchlist();
 
-    // Wire Compare Modal, Sticky Compare Tray, Global Search (⌘K), Fund Drawer & Escape key
+    // Wire brand home button, Compare Modal, Sticky Compare Tray, Global Search (⌘K), Fund Drawer & Escape key
+    const btnBrandHome = $('btnBrandHome');
+    if (btnBrandHome) {
+      btnBrandHome.addEventListener('click', () => {
+        hideGlobalTooltip();
+        closeFundDrawer();
+        closeGlobalSearch();
+        closeShortcutsModal();
+        if ($('compareModal') && !$('compareModal').classList.contains('hidden')) closeCompareModal();
+        if ($('importModal') && !$('importModal').classList.contains('hidden')) {
+          $('importModal').classList.add('hidden');
+          releaseFocusTrap(false);
+        }
+        closeMobileNav();
+        switchTab('tab-guide');
+        if (document.activeElement && document.activeElement !== btnBrandHome) {
+          try { btnBrandHome.focus({ preventScroll: true }); } catch (_) {}
+        }
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    }
     $('btnOpenCompare').addEventListener('click', openCompareModal);
     $('btnCloseCompare').addEventListener('click', closeCompareModal);
     $('compareModal').addEventListener('click', (e) => {

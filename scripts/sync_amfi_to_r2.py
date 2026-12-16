@@ -85,40 +85,164 @@ CATEGORY_SLUG = {
 }
 
 
+_INDEX_EXCLUDED_RE = re.compile(
+    r"\b("
+    r"elss|tax\s*saver|taxsaver|fof|fund\s+of\s+funds?|etf|exchange\s+traded|"
+    r"gilt|sdl|state\s+development|bharat\s+bond|bond|g[\-\s]?sec|crisil|ibx|1d\s+rate|"
+    r"target\s+maturity|constant\s+maturity|maturity|liquid|overnight|arbitrage|multi\s+asset|"
+    r"gold|silver|reits?|invits?|real\s+estate|"
+    r"manufacturing|infrastructure|consumption|healthcare|pharma|defence|defense|energy|"
+    r"metals?|auto|fmcg|realty|digital|internet|tourism|mobility|chemicals|commodities|"
+    r"media|mnc|power|oil|gas|logistics|railways|housing|rural|capital\s+markets?|"
+    r"esg|shariah|low\s+carbon|climate|dividend|enhanced|"
+    r"s&p|nasdaq|msci|ftse|nikkei|hang\s+seng|dow\s+jones|us\s+equity|"
+    r"nifty\s+bank|psu\s+bank|private\s+bank|financial\s+services|"
+    r"top\s+(?:10|15|20)|next\s+30|20[23]\d"
+    r")\b|(?<!\w)ex[\-\s](?:bank|top|financial|housing)",
+    re.IGNORECASE,
+)
+
+_FACTOR_INDEX_RE = re.compile(
+    r"\b(equal\s+weight|momentum|quality|low\s+vol|low[\-\s]volatility|value\s+\d+|alpha|flexicap\s+quality|multicap\s+\d+)\b",
+    re.IGNORECASE,
+)
+
+
+def _normalize_index_name(name: str) -> str:
+    """Normalize index scheme spacing so 'Nifty50', 'Nifty200', 'Midcap150', 'Large & Midcap' match consistently."""
+    s = re.sub(r"\s+", " ", str(name or "").lower()).strip()
+    s = re.sub(r"\b(nifty|sensex|midcap|smallcap|microcap|midsmallcap|largemidcap|bse)(\d)", r"\1 \2", s)
+    s = s.replace("large & midcap", "largemidcap").replace("large and midcap", "largemidcap").replace("large midcap", "largemidcap")
+    s = s.replace("mid & smallcap", "midsmallcap").replace("mid and smallcap", "midsmallcap").replace("mid smallcap", "midsmallcap")
+    return re.sub(r"\s+", " ", s)
+
+
 def map_sebi_header_to_category(header: str, scheme_name: str) -> str | None:
-    """Authoritatively map official AMFI NAVAll.txt SEBI category headers to our 7 categories."""
-    h = header.lower()
-    n = scheme_name.lower()
+    """Authoritatively map official AMFI NAVAll.txt SEBI headers (2018 & 2026) to our 7 categories."""
+    h = re.sub(r"\s+", " ", str(header or "").lower())
+    n = re.sub(r"\s+", " ", str(scheme_name or "").lower())
     if "open ended" not in h:
         return None
     if "large cap" in h and "mid" not in h:
         return "Large Cap"
-    if "flexi cap" in h:
+    if any(k in h for k in ("flexi cap", "large & mid", "large and mid", "multi cap", "multicap", "focused", "value fund", "contra fund")):
         return "Flexi Cap"
     if "mid cap" in h and "large" not in h:
         return "Mid Cap"
     if "small cap" in h:
         return "Small Cap"
     if "index" in h:
-        # Exclude ELSS / Tax-Saver (3-year lock-in), ETFs, and Fund-of-Funds from plain open-ended index buckets
-        if any(ex in n or ex in h for ex in ("elss", "tax saver", "taxsaver", "fof", "fund of fund", "etf")):
+        # Exclude debt/hybrid/commodity/target-maturity/sectoral/ELSS/FoF/ETF index schemes from broad equity index buckets
+        if "debt" in h or "hybrid" in h:
             return None
-        if "nifty 50" in n and "next" not in n and "500" not in n and "equal" not in n and "value" not in n and "momentum" not in n:
-            return "Large Cap"
-        if "nifty 500" in n and "momentum" not in n and "value" not in n and "multicap" not in n:
-            return "Flexi Cap"
-        if "midcap 150" in n and "momentum" not in n and "quality" not in n:
-            return "Mid Cap"
-        if "smallcap 250" in n and "momentum" not in n and "quality" not in n:
+        if _INDEX_EXCLUDED_RE.search(n) or _INDEX_EXCLUDED_RE.search(h):
+            return None
+        nc = _normalize_index_name(n)
+        if re.search(r"\b(microcap\s+250|smallcap\s+(?:250|100|50))\b", nc):
             return "Small Cap"
+        if re.search(r"\b(largemidcap\s+250|total\s+market|bse\s+1000)\b", nc):
+            return "Flexi Cap"
+        if re.search(r"\b(midsmallcap\s+400|midcap\s+(?:150|100|50|select))\b", nc):
+            return "Mid Cap"
+        if re.search(r"\b(nifty\s+(?:500|200)|bse\s+(?:500|200)|multicap\s+50)\b", nc):
+            return "Flexi Cap"
+        if re.search(r"\b(nifty\s+next\s+50|sensex|nifty\s+100|bse\s+100)\b", nc):
+            return "Large Cap"
+        if re.search(r"\b(nifty\s+50|nifty\s+index\s+fund)\b", nc):
+            return "Large Cap"
+        if re.search(r"\b(nifty\s+alpha\s+50|alpha\s+low[\-\s]?vol|bse\s+(?:quality|low\s+volatility))\b", nc):
+            return "Flexi Cap"
         return None
     if any(k in h for k in ("balanced advantage", "dynamic asset", "aggressive hybrid", "multi asset", "equity savings")):
         return "Hybrid / BAF"
-    if any(k in h for k in ("short duration", "corporate bond", "banking and psu")):
+    if any(k in h for k in ("short duration", "short term", "ultra short", "low duration", "corporate bond", "banking and psu", "banking & psu", "money market")):
         return "Short Duration Debt"
     if any(k in h for k in ("liquid fund", "overnight fund", "arbitrage fund")):
         return "Liquid & Arbitrage"
     return None
+
+
+def is_core_benchmark_index(fund: dict, cat_id: str) -> bool:
+    """Return True only for plain cap-weighted Direct Index funds matching the category's TRI benchmark."""
+    if not fund.get("isIndex"):
+        return False
+    nc = _normalize_index_name(fund.get("name", ""))
+    if not nc:
+        return True
+    if _FACTOR_INDEX_RE.search(nc):
+        return False
+    if any(k in nc for k in ("next 50", "sensex", "bse ", "multicap", "largemidcap", "midsmallcap", "total market", "microcap", "select", "1000", "400", "200")):
+        return False
+    if cat_id == "Large Cap":
+        return bool(re.search(r"\b(nifty\s+50|nifty\s+index\s+fund)\b", nc)) and not re.search(r"\b(100|500)\b", nc)
+    if cat_id == "Flexi Cap":
+        return bool(re.search(r"\bnifty\s+500\b", nc))
+    if cat_id == "Mid Cap":
+        return bool(re.search(r"\bmidcap\s+150\b", nc))
+    if cat_id == "Small Cap":
+        return bool(re.search(r"\bsmallcap\s+250\b", nc))
+    return True
+
+
+def normalize_scheme_style(header: str, scheme_name: str, cat: str, is_index: bool) -> str:
+    """Return a concise, human-readable sub-style label consistent across 2018 & 2026 AMFI headers."""
+    h = re.sub(r"\s+", " ", str(header or "").lower())
+    nc = _normalize_index_name(scheme_name)
+    if is_index:
+        if _FACTOR_INDEX_RE.search(nc):
+            if "equal weight" in nc:
+                return "Equal-Weight Index"
+            return "Factor / Smart-Beta Index"
+        if "nifty next 50" in nc:
+            return "Nifty Next 50 Index"
+        if "sensex" in nc:
+            return "BSE Sensex Index"
+        if re.search(r"\b(nifty|bse)\s+100\b", nc):
+            return "BSE 100 Index" if re.search(r"\bbse\s+100\b", nc) else "Nifty 100 Index"
+        if re.search(r"\b(nifty\s+50|nifty\s+index\s+fund)\b", nc):
+            return "Nifty 50 Index"
+        if "largemidcap 250" in nc:
+            return "LargeMidcap 250 Index"
+        if "total market" in nc or "bse 1000" in nc:
+            return "Total Market Index"
+        if re.search(r"\b(nifty|bse)\s+500\b", nc):
+            return "BSE 500 Index" if re.search(r"\bbse\s+500\b", nc) else "Nifty 500 Index"
+        if re.search(r"\b(nifty|bse)\s+200\b", nc):
+            return "BSE 200 Index" if re.search(r"\bbse\s+200\b", nc) else "Nifty 200 Index"
+        if "midsmallcap 400" in nc:
+            return "MidSmallcap 400 Index"
+        if "midcap 150" in nc:
+            return "Midcap 150 Index"
+        if "midcap" in nc:
+            return "Midcap Index"
+        if "microcap 250" in nc:
+            return "Microcap 250 Index"
+        if "smallcap 250" in nc:
+            return "Smallcap 250 Index"
+        if "smallcap" in nc:
+            return "Smallcap Index"
+        return "Index Fund"
+    if cat == "Flexi Cap":
+        if "large & mid" in h or "large and mid" in h:
+            return "Large & Mid Cap"
+        if "multi cap" in h or "multicap" in h:
+            return "Multi Cap"
+        if "value fund" in h or "contra fund" in h:
+            return "Value / Contra"
+        if "focused" in h:
+            return "Focused"
+        return "Flexi Cap"
+    if cat == "Short Duration Debt":
+        if "banking and psu" in h or "banking & psu" in h:
+            return "Banking & PSU"
+        if "corporate bond" in h:
+            return "Corporate Bond"
+        if "money market" in h:
+            return "Money Market"
+        if "ultra short" in h or "low duration" in h:
+            return "Ultra Short / Low"
+        return "Short Duration"
+    return header.split("-")[-1].replace(")", "").strip() if "-" in header else cat
 
 
 def is_disqualified_scheme_name(name: str, option_text: str = "") -> bool:
@@ -265,7 +389,7 @@ def parse_navall_text(raw_text: str) -> dict[str, dict]:
         else:
             tax_class = "equity"
 
-        style_clean = current_header.split("-")[-1].replace(")", "").strip() if "-" in current_header else cat
+        style_clean = normalize_scheme_style(current_header, name, cat, is_index)
 
         schemes[code] = {
             "code": code,
@@ -306,9 +430,12 @@ def select_curated_codes(live_map: dict[str, dict], max_per_cat: int = 10) -> li
         chosen: list[dict] = []
         seen_amc_active: set[str] = set()
 
-        # 1. Include up to 2 Direct Index funds per equity category
+        # 1. Include up to 2 Direct Index funds per equity category (prefer plain cap-weighted benchmark trackers)
         for r in items:
-            if r["isIndex"] and len(chosen) < 2:
+            if is_core_benchmark_index(r, cat) and len(chosen) < 2:
+                chosen.append(r)
+        for r in items:
+            if r["isIndex"] and r not in chosen and len(chosen) < 2:
                 chosen.append(r)
 
         # 2. For Liquid & Arbitrage, ensure both Arbitrage (equity-taxed) and Liquid (debt-taxed) are represented
@@ -1323,7 +1450,9 @@ def build_benchmark_series(bid: str, cat: dict, funds: list[dict], dates: list[s
                 with strict median aggregation + return clamping to prevent outlier spikes.
     """
     cat_funds = [f for f in funds if f["category"] == cat["id"]]
-    idx_funds = [f for f in cat_funds if f["isIndex"]]
+    all_idx_funds = [f for f in cat_funds if f["isIndex"]]
+    core_idx_funds = [f for f in all_idx_funds if is_core_benchmark_index(f, cat["id"])]
+    idx_funds = core_idx_funds or all_idx_funds
     cat_id = cat["id"]
     max_mo = 0.035 if cat_id == "Liquid & Arbitrage" else (0.06 if cat_id == "Short Duration Debt" else 0.25)
 
