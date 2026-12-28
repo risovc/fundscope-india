@@ -2082,6 +2082,8 @@
     if (stepUpEl) {
       stepUpEl.disabled = mode !== 'sip';
       if (mode !== 'sip') stepUpEl.value = '0';
+      const stepUpRow = stepUpEl.closest('.wizard-stepup-row');
+      if (stepUpRow) stepUpRow.classList.toggle('is-disabled', mode !== 'sip');
     }
     const stepUpPct = mode === 'sip' && stepUpEl ? parseFloat(stepUpEl.value) || 0 : 0;
     const riskComfort = STATE.guideRisk;
@@ -4493,6 +4495,21 @@
       });
     }
 
+    const subNav = $('tab3SubNav');
+    const subNavWrap = $('tab3SubNavWrap');
+    if (subNav && subNavWrap) {
+      const syncSubNavFade = () => {
+        const scrollable = subNav.scrollWidth > subNav.clientWidth + 4;
+        const atEnd = subNav.scrollLeft + subNav.clientWidth >= subNav.scrollWidth - 4;
+        subNavWrap.classList.toggle('is-scrollable', scrollable);
+        subNavWrap.classList.toggle('at-end', !scrollable || atEnd);
+      };
+      subNav.addEventListener('scroll', syncSubNavFade, { passive: true });
+      window.addEventListener('resize', syncSubNavFade, { passive: true });
+      if (typeof ResizeObserver === 'function') new ResizeObserver(syncSubNavFade).observe(subNav);
+      syncSubNavFade();
+    }
+
     if ($('btnFooterChangelog')) {
       $('btnFooterChangelog').addEventListener('click', () => {
         switchTab('tab-method');
@@ -4527,8 +4544,10 @@
       const compactLabel = isLive ? 'AMFI data' : 'Offline sample';
       summaryEl.replaceChildren(
         el('strong', null, compactLabel),
-        ` · ${meta.schemeCount} schemes · `,
-        isLive ? `NAVs as of ${dateStr}${partialTag}` : `NAVs through ${fmtMonthYear(meta.endDate)}`
+        el('span', { class: 'prov-scheme-count' }, ` · ${meta.schemeCount} schemes`),
+        ' · ',
+        el('span', { class: 'prov-date-prefix' }, isLive ? 'NAVs as of ' : 'NAVs through '),
+        el('span', { class: 'prov-date-val' }, isLive ? `${dateStr}${partialTag}` : fmtMonthYear(meta.endDate))
       );
     }
     const metaCounts = [];

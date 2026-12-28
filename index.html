@@ -92,7 +92,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261228b" />
+  <link rel="stylesheet" href="styles.css?v=20261228c" />
 </head>
 <body>
   <a href="#mainContent" class="skip-link">Skip to main content</a>
@@ -289,11 +289,6 @@
       <div class="card blueprint-card">
         <div class="blueprint-top-row">
           <div class="eyebrow-inline"><span class="status-dot"></span>RECOMMENDED CATEGORY BLUEPRINT</div>
-          <div class="blueprint-actions">
-            <button id="btnStressTestBlueprint" class="btn btn-secondary btn-sm" type="button">Stress-Test Basket →</button>
-            <button id="btnCopyPlanLink" class="btn btn-secondary btn-sm" type="button">Copy link</button>
-            <button id="btnPrintMemo" class="btn btn-secondary btn-sm" type="button">Print / Save PDF</button>
-          </div>
         </div>
         <h2 id="gdHeadline" class="section-serif">Loading recommendation…</h2>
         <p id="gdSummary" class="blueprint-summary"></p>
@@ -317,6 +312,12 @@
             <details id="gdGrowthDataTable" class="chart-data-details hidden"><summary>View growth range data table</summary><div class="table-scroll"></div></details>
             <p class="micro-note">The shaded band shows where 8 in 10 historical periods stood, month by month. The three figures above are after tax on exit, so they sit a little below the right-hand edge of this chart.</p>
           </div>
+        </div>
+
+        <div class="blueprint-actions blueprint-actions-footer">
+          <button id="btnStressTestBlueprint" class="btn btn-secondary btn-sm" type="button">Stress-Test Basket →</button>
+          <button id="btnCopyPlanLink" class="btn btn-secondary btn-sm" type="button">Copy link</button>
+          <button id="btnPrintMemo" class="btn btn-secondary btn-sm" type="button">Print / Save PDF</button>
         </div>
       </div>
       </div><!-- /.guide-workbench -->
@@ -691,12 +692,14 @@
       </header>
 
       <!-- Clean Swiss 5-View Sub-Switcher -->
-      <div id="tab3SubNav" class="sub-nav-bar" role="tablist" aria-label="Strategy Lab Modules">
-        <button type="button" class="sub-tab-btn active" data-sub="sub-wf" role="tab" aria-selected="true">01 · Walk-Forward Rules</button>
-        <button type="button" class="sub-tab-btn" data-sub="sub-stress" role="tab" aria-selected="false">02 · Portfolio Stress Test</button>
-        <button type="button" class="sub-tab-btn" data-sub="sub-tax" role="tab" aria-selected="false">03 · LTCG Tax Harvester (₹1.25L)</button>
-        <button type="button" class="sub-tab-btn" data-sub="sub-xray" role="tab" aria-selected="false">04 · Portfolio X-Ray</button>
-        <button type="button" class="sub-tab-btn" data-sub="sub-calc" role="tab" aria-selected="false">05 · Regular vs Direct &amp; SWP</button>
+      <div id="tab3SubNavWrap" class="sub-nav-wrap">
+        <div id="tab3SubNav" class="sub-nav-bar" role="tablist" aria-label="Strategy Lab Modules">
+          <button type="button" class="sub-tab-btn active" data-sub="sub-wf" role="tab" aria-selected="true">01 · Walk-Forward Rules</button>
+          <button type="button" class="sub-tab-btn" data-sub="sub-stress" role="tab" aria-selected="false">02 · Portfolio Stress Test</button>
+          <button type="button" class="sub-tab-btn" data-sub="sub-tax" role="tab" aria-selected="false">03 · LTCG Tax Harvester (₹1.25L)</button>
+          <button type="button" class="sub-tab-btn" data-sub="sub-xray" role="tab" aria-selected="false">04 · Portfolio X-Ray</button>
+          <button type="button" class="sub-tab-btn" data-sub="sub-calc" role="tab" aria-selected="false">05 · Regular vs Direct &amp; SWP</button>
+        </div>
       </div>
 
       <!-- Sub-View 01: Walk-Forward Lab -->
@@ -1638,8 +1641,8 @@
   </footer>
 
   <script src="engine.js?v=20261216a"></script>
-  <script src="charts.js?v=20261228b"></script>
-  <script src="app.js?v=20261228b"></script>
+  <script src="charts.js?v=20261228c"></script>
+  <script src="app.js?v=20261228c"></script>
 <!--
   Drop-in Static Methodology & Tax Guide for invest.chakrabortty.in (repo: risovc/fundscope-india)
   Paste directly in raw index.html BELOW the main app container (outside modals/tabs)
