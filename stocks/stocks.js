@@ -610,6 +610,7 @@
       `;
     }
 
+    const hitW = (coneSvg ? xEnd : xToday) - padL;
     return `
       <div class="tp-chart-box">
         <div class="tp-chart-head">
@@ -621,18 +622,194 @@
             <span class="tp-legend-item"><span class="tp-swatch cone"></span>Bear–Bull Range</span>
           </div>
         </div>
-        <svg class="tp-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="5-year historical stock price and 0-to-3-year Bear, Base, and Bull model target price trajectory">
-          ${ticks}
-          <line x1="${xToday.toFixed(1)}" y1="${padT}" x2="${xToday.toFixed(1)}" y2="${padT + plotH}" stroke="var(--border-strong)" stroke-width="1" stroke-dasharray="3 3" />
-          ${dmaSvg}
-          <polyline fill="none" stroke="var(--text-primary)" stroke-width="1.75" points="${pricePts}" />
-          ${coneSvg}
-          <circle cx="${xToday.toFixed(1)}" cy="${yCur.toFixed(1)}" r="3.5" fill="var(--text-primary)" stroke="var(--bg-surface)" stroke-width="1.5" />
-          <text x="${xToday.toFixed(1)}" y="${padT - 6}" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="9.5" font-weight="600">TODAY · ${esc(fmtPrice(curPrice, currency))}</text>
-          ${xAxisLabels}
-        </svg>
+        <div class="tp-chart-stage" data-tp-chart="1">
+          <svg class="tp-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="5-year historical stock price and 0-to-3-year Bear, Base, and Bull model target price trajectory">
+            ${ticks}
+            <line x1="${xToday.toFixed(1)}" y1="${padT}" x2="${xToday.toFixed(1)}" y2="${padT + plotH}" stroke="var(--border-strong)" stroke-width="1" stroke-dasharray="3 3" />
+            ${dmaSvg}
+            <polyline fill="none" stroke="var(--text-primary)" stroke-width="1.75" points="${pricePts}" />
+            ${coneSvg}
+            <circle cx="${xToday.toFixed(1)}" cy="${yCur.toFixed(1)}" r="3.5" fill="var(--text-primary)" stroke="var(--bg-surface)" stroke-width="1.5" />
+            <text x="${xToday.toFixed(1)}" y="${padT - 6}" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="9.5" font-weight="600">TODAY · ${esc(fmtPrice(curPrice, currency))}</text>
+            ${xAxisLabels}
+            <line class="chart-crosshair" x1="0" y1="${padT}" x2="0" y2="${padT + plotH}" stroke="var(--border-strong)" stroke-width="1.2" stroke-dasharray="3,3" style="display:none" />
+            <circle class="tp-dot-dma" cx="0" cy="0" r="3.8" fill="var(--text-muted)" stroke="var(--bg-surface)" stroke-width="1.8" style="display:none" />
+            <circle class="tp-dot-price" cx="0" cy="0" r="4.5" fill="var(--text-primary)" stroke="var(--bg-surface)" stroke-width="2" style="display:none" />
+            <circle class="tp-dot-bull" cx="0" cy="0" r="3.8" fill="var(--green)" stroke="var(--bg-surface)" stroke-width="1.8" style="display:none" />
+            <circle class="tp-dot-base" cx="0" cy="0" r="4.5" fill="var(--accent)" stroke="var(--bg-surface)" stroke-width="2" style="display:none" />
+            <circle class="tp-dot-bear" cx="0" cy="0" r="3.8" fill="var(--red)" stroke="var(--bg-surface)" stroke-width="1.8" style="display:none" />
+            <rect class="chart-hit" x="${padL}" y="${padT}" width="${hitW.toFixed(1)}" height="${plotH}" fill="transparent" />
+          </svg>
+          <div class="chart-tooltip hidden" role="status" aria-live="polite"></div>
+        </div>
+        <div class="tp-chart-hint">Hover or drag across chart to inspect exact historical prices &amp; 0–3Y model path</div>
       </div>
     `;
+  }
+
+  function positionChartTooltip(tooltipEl, stageEl, clientX, clientY) {
+    const rect = stageEl.getBoundingClientRect();
+    const relX = clientX - rect.left;
+    const relY = clientY - rect.top;
+    const tipW = tooltipEl.offsetWidth || 225;
+    const tipH = tooltipEl.offsetHeight || 105;
+    const flipLeft = relX > rect.width * 0.56;
+    let left = flipLeft ? relX - tipW - 14 : relX + 14;
+    left = Math.max(8, Math.min(rect.width - tipW - 8, left));
+    let top = Math.max(6, Math.min(rect.height - tipH - 22, relY - tipH * 0.45));
+    tooltipEl.style.left = `${left.toFixed(0)}px`;
+    tooltipEl.style.top = `${top.toFixed(0)}px`;
+  }
+
+  function wireTrajectoryCharts(rootEl, vh, tp, currency) {
+    if (!rootEl) return;
+    const series = (vh && Array.isArray(vh.chart_series)) ? vh.chart_series.filter((pt) => pt && typeof pt.p === 'number' && pt.p > 0) : [];
+    if (series.length < 4) return;
+
+    const sc = (tp && tp.scenarios) || {};
+    const curPrice = (tp && tp.current_price) || ((vh && vh.price_metrics) ? vh.price_metrics.current_price : null) || series[series.length - 1].p;
+    const bearP = (sc.bear || {}).target_price;
+    const baseP = (sc.base || {}).target_price;
+    const bullP = (sc.bull || {}).target_price;
+    const hasCone = typeof bearP === 'number' && typeof baseP === 'number' && typeof bullP === 'number';
+
+    const W = 760;
+    const H = 248;
+    const padL = 66;
+    const padR = 148;
+    const padT = 20;
+    const padB = 30;
+    const histW = 384;
+    const foreW = W - padL - padR - histW;
+    const xToday = padL + histW;
+    const plotH = H - padT - padB;
+
+    const allVals = series.map((pt) => pt.p);
+    series.forEach((pt) => { if (typeof pt.dma200 === 'number' && pt.dma200 > 0) allVals.push(pt.dma200); });
+    [curPrice, bearP, baseP, bullP].forEach((v) => { if (typeof v === 'number' && v > 0) allVals.push(v); });
+    const rawMin = Math.min(...allVals);
+    const rawMax = Math.max(...allVals);
+    const padSpan = Math.max(rawMax - rawMin, rawMax * 0.15) * 0.10;
+    const lo = Math.max(0, rawMin - padSpan);
+    const hi = rawMax + padSpan;
+    const span = Math.max(1e-6, hi - lo);
+
+    const xHist = (idx) => padL + (idx / Math.max(1, series.length - 1)) * histW;
+    const yPos = (v) => padT + plotH - ((v - lo) / span) * plotH;
+    const startP = series[series.length - 1].p;
+
+    rootEl.querySelectorAll('.tp-chart-stage[data-tp-chart]').forEach((stage) => {
+      const svgEl = stage.querySelector('svg');
+      const hitEl = stage.querySelector('.chart-hit');
+      const crossEl = stage.querySelector('.chart-crosshair');
+      const dotPrice = stage.querySelector('.tp-dot-price');
+      const dotDma = stage.querySelector('.tp-dot-dma');
+      const dotBull = stage.querySelector('.tp-dot-bull');
+      const dotBase = stage.querySelector('.tp-dot-base');
+      const dotBear = stage.querySelector('.tp-dot-bear');
+      const tipEl = stage.querySelector('.chart-tooltip');
+      if (!svgEl || !hitEl || !crossEl || !tipEl) return;
+
+      const hideAll = () => {
+        crossEl.style.display = 'none';
+        [dotPrice, dotDma, dotBull, dotBase, dotBear].forEach((d) => { if (d) d.style.display = 'none'; });
+        tipEl.classList.add('hidden');
+      };
+
+      const setDot = (dot, x, y, show) => {
+        if (!dot) return;
+        if (show) {
+          dot.setAttribute('cx', x.toFixed(1));
+          dot.setAttribute('cy', y.toFixed(1));
+          dot.style.display = '';
+        } else {
+          dot.style.display = 'none';
+        }
+      };
+
+      const handleMove = (ev) => {
+        const rect = svgEl.getBoundingClientRect();
+        if (!rect.width) return;
+        const svgX = ((ev.clientX - rect.left) / rect.width) * W;
+
+        if (!hasCone || svgX <= xToday) {
+          const ratio = Math.max(0, Math.min(1, (svgX - padL) / histW));
+          const idx = Math.round(ratio * (series.length - 1));
+          const pt = series[idx];
+          const x = xHist(idx);
+
+          crossEl.setAttribute('x1', x.toFixed(1));
+          crossEl.setAttribute('x2', x.toFixed(1));
+          crossEl.style.display = '';
+
+          const hasDma = typeof pt.dma200 === 'number' && pt.dma200 > 0;
+          setDot(dotPrice, x, yPos(pt.p), true);
+          setDot(dotDma, x, hasDma ? yPos(pt.dma200) : 0, hasDma);
+          setDot(dotBull, 0, 0, false);
+          setDot(dotBase, 0, 0, false);
+          setDot(dotBear, 0, 0, false);
+
+          const rows = [
+            `<div class="ct-row"><span class="ct-lbl"><span class="legend-dot" style="background:var(--text-primary)"></span>Close Price</span><strong>${esc(fmtPrice(pt.p, currency))}</strong></div>`,
+          ];
+          if (hasDma) {
+            rows.push(`<div class="ct-row"><span class="ct-lbl"><span class="legend-dot" style="background:var(--text-muted)"></span>200-DMA</span><strong>${esc(fmtPrice(pt.dma200, currency))}</strong></div>`);
+          }
+          let diffHtml = '';
+          if (hasDma) {
+            const vsDma = ((pt.p - pt.dma200) / pt.dma200) * 100;
+            diffHtml += `<div class="ct-diff"><span>vs 200-DMA</span><strong class="stocks-mono ${signedClass(vsDma)}">${esc(fmtSignedPct(vsDma))}</strong></div>`;
+          }
+          if (idx < series.length - 1 && curPrice > 0) {
+            const toToday = ((curPrice - pt.p) / pt.p) * 100;
+            diffHtml += `<div class="ct-diff" style="${hasDma ? 'margin-top:3px;padding-top:3px;border-top:none;' : ''}"><span>Return to Today</span><strong class="stocks-mono ${signedClass(toToday)}">${esc(fmtSignedPct(toToday))}</strong></div>`;
+          }
+          tipEl.innerHTML = `<div class="ct-head">${esc(pt.d)}</div>${rows.join('')}${diffHtml}`;
+        } else {
+          const rawT = Math.max(0, Math.min(1, (svgX - xToday) / foreW));
+          const months = Math.max(1, Math.min(36, Math.round(rawT * 36)));
+          const t = months / 36;
+          const x = xToday + t * foreW;
+
+          const vBull = startP + (bullP - startP) * t;
+          const vBase = startP + (baseP - startP) * t;
+          const vBear = startP + (bearP - startP) * t;
+
+          crossEl.setAttribute('x1', x.toFixed(1));
+          crossEl.setAttribute('x2', x.toFixed(1));
+          crossEl.style.display = '';
+
+          setDot(dotPrice, 0, 0, false);
+          setDot(dotDma, 0, 0, false);
+          setDot(dotBull, x, yPos(vBull), true);
+          setDot(dotBase, x, yPos(vBase), true);
+          setDot(dotBear, x, yPos(vBear), true);
+
+          const basePct = curPrice > 0 ? ((vBase - curPrice) / curPrice) * 100 : null;
+          const dec = vBase >= 100 ? 0 : 1;
+          const headLbl = months === 36
+            ? '+3Y MODEL TARGET'
+            : `+${months}M (${(months / 12).toFixed(1)}Y) · MODEL PATH`;
+
+          tipEl.innerHTML = `
+            <div class="ct-head">${esc(headLbl)}</div>
+            <div class="ct-row"><span class="ct-lbl"><span class="legend-dot" style="background:var(--green)"></span>Bull Case</span><strong>${esc(fmtPrice(vBull, currency, dec))}</strong></div>
+            <div class="ct-row"><span class="ct-lbl"><span class="legend-dot" style="background:var(--accent)"></span>Base Target</span><strong style="color:var(--accent)">${esc(fmtPrice(vBase, currency, dec))}</strong></div>
+            <div class="ct-row"><span class="ct-lbl"><span class="legend-dot" style="background:var(--red)"></span>Bear Case</span><strong>${esc(fmtPrice(vBear, currency, dec))}</strong></div>
+            ${basePct !== null ? `<div class="ct-diff"><span>Base vs Today</span><strong class="stocks-mono ${signedClass(basePct)}">${esc(fmtSignedPct(basePct))}</strong></div>` : ''}
+          `;
+        }
+
+        tipEl.classList.remove('hidden');
+        if (Number.isFinite(ev.clientX) && Number.isFinite(ev.clientY)) {
+          positionChartTooltip(tipEl, stage, ev.clientX, ev.clientY);
+        }
+      };
+
+      hitEl.addEventListener('pointermove', handleMove);
+      hitEl.addEventListener('pointerdown', handleMove);
+      hitEl.addEventListener('pointerleave', hideAll);
+    });
   }
 
   function renderValuationTargetCard(w1, w6, vh, eyebrowText) {
@@ -1065,6 +1242,8 @@
         </div>
       </div>
     `;
+
+    wireTrajectoryCharts($('dossierRoot'), vh, tp, (tp && tp.currency) || priceCur);
   }
 
   function showLibraryView(pushUrl) {
