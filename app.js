@@ -116,6 +116,10 @@
     lastGuideResult: null,
     lastWfResult: null,
     lastBtResult: null,
+    growwMap: {},
+    growwByName: {},
+    growwLiveCache: {},
+    growwMapLoaded: false,
     customWeights: {
       rollBeat: 35,
       downCap: 25,
@@ -313,6 +317,25 @@
         }),
       ]);
     });
+    const growwRow = el('tr', null, [
+      el('td', null, el('strong', null, 'Invest Direct')),
+      ...items.map((it) => {
+        const g = resolveGrowwLink(it.fund);
+        const a = el('a', {
+          class: 'btn btn-groww btn-sm',
+          href: g.url,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          'data-groww-code': String(it.fund.code || ''),
+          'data-groww-name': it.fund.name || '',
+          'data-groww-label': 'Open on Groww ↗',
+          title: g.exact ? `Open ${it.fund.name} Direct Growth on Groww` : `Find ${it.fund.name} on Groww`,
+        }, 'Open on Groww ↗');
+        if (!g.exact) hydrateGrowwAnchor(a, it.fund, 'Open on Groww ↗');
+        return el('td', null, a);
+      }),
+    ]);
+    bodyRows.push(growwRow);
     $('cmpMetricTable').replaceChildren(el('thead', null, headRow), el('tbody', null, bodyRows));
 
     const colors = ['var(--accent)', 'var(--green)', 'var(--amber)', 'var(--purple)'];
@@ -829,6 +852,135 @@
     return resolveAmcLinks({ amc, name: schemeName }).factsheetUrl;
   }
 
+  // ---------- Direct Investment Link Resolver (Groww — Zero Affiliate / Zero Referral) ----------
+  function normalizeGrowwName(text) {
+    return String(text || '')
+      .toLowerCase()
+      .replace(/\(.*?\)/g, ' ')
+      .replace(/\b(direct|regular|plan|growth|option|idcw|dividend|fund|scheme)\b/g, ' ')
+      .replace(/&/g, ' and ')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  }
+
+  function cleanGrowwSearchName(name) {
+    return String(name || '')
+      .replace(/\s*[-–—]\s*(direct|regular).*$/i, '')
+      .replace(/\b(direct|regular|plan|growth|option)\b/gi, ' ')
+      .replace(/[-–—\s]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function buildGrowwSchemeUrl(slug) {
+    return `https://groww.in/mutual-funds/${encodeURIComponent(String(slug || '').trim())}`;
+  }
+
+  function resolveGrowwLink(fund) {
+    const code = String((fund && fund.code) || '').trim();
+    const name = String((fund && fund.name) || '').trim();
+
+    // 1. Pre-attached verified slug from R2 AMFI sync
+    if (fund && typeof fund.growwSlug === 'string' && fund.growwSlug.trim()) {
+      const slug = fund.growwSlug.trim();
+      return { url: buildGrowwSchemeUrl(slug), slug, exact: true };
+    }
+    // 2. Exact AMFI scheme_code lookup in groww-map.json
+    if (code && STATE.growwMap[code]) {
+      const slug = STATE.growwMap[code];
+      return { url: buildGrowwSchemeUrl(slug), slug, exact: true };
+    }
+    // 3. Cached live lookup from /api/mf?groww=...
+    if (code && STATE.growwLiveCache[code]) {
+      const slug = STATE.growwLiveCache[code];
+      return { url: buildGrowwSchemeUrl(slug), slug, exact: true };
+    }
+    // 4. Normalized scheme-name match against Groww catalog slugs
+    const norm = normalizeGrowwName(name);
+    if (norm && STATE.growwByName[norm]) {
+      const slug = STATE.growwByName[norm];
+      return { url: buildGrowwSchemeUrl(slug), slug, exact: true };
+    }
+    // 5. Graceful fallback to Groww search so no fund ever produces a 404 link
+    const q = cleanGrowwSearchName(name) || code || 'mutual funds';
+    return { url: `https://groww.in/search?q=${encodeURIComponent(q)}`, slug: '', exact: false };
+  }
+
+  const growwPendingLookups = new Map();
+  function hydrateGrowwAnchor(anchorEl, fund, exactLabel) {
+    if (!anchorEl || !fund) return;
+    const code = String(fund.code || '').trim();
+    if (!/^\d{4,8}$/.test(code)) return; // Only query live API for real numeric AMFI codes
+    if (Object.prototype.hasOwnProperty.call(STATE.growwLiveCache, code)) return;
+
+    const cleanName = cleanGrowwSearchName(fund.name || '');
+    let req = growwPendingLookups.get(code);
+    if (!req) {
+      req = fetch(`/api/mf?groww=${encodeURIComponent(code)}&name=${encodeURIComponent(cleanName)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          const slug = d && typeof d.slug === 'string' ? d.slug.trim() : '';
+          STATE.growwLiveCache[code] = slug;
+          return slug;
+        })
+        .catch(() => {
+          STATE.growwLiveCache[code] = '';
+          return '';
+        })
+        .finally(() => growwPendingLookups.delete(code));
+      growwPendingLookups.set(code, req);
+    }
+    req.then((slug) => {
+      if (!slug) return;
+      anchorEl.href = buildGrowwSchemeUrl(slug);
+      if (exactLabel) anchorEl.textContent = exactLabel;
+      anchorEl.title = `Open ${fund.name} Direct Growth on Groww`;
+    });
+  }
+
+  function refreshVisibleGrowwLinks() {
+    document.querySelectorAll('a[data-groww-code]').forEach((a) => {
+      const code = a.getAttribute('data-groww-code') || '';
+      const name = a.getAttribute('data-groww-name') || '';
+      const lbl = a.getAttribute('data-groww-label') || '';
+      const dsFund = STATE.dataset && STATE.dataset.funds ? STATE.dataset.funds.find((f) => String(f.code) === code) : null;
+      const g = resolveGrowwLink(dsFund || { code, name });
+      if (g.exact) {
+        a.href = g.url;
+        if (lbl) a.textContent = lbl;
+        a.title = `Open ${name || code} Direct Growth on Groww`;
+      } else if (dsFund) {
+        hydrateGrowwAnchor(a, dsFund, lbl);
+      }
+    });
+  }
+
+  async function loadGrowwMap() {
+    const urls = ['/api/universe?file=groww-map.json', 'data/groww-map.json', `${PUBLIC_R2_BASE}/groww-map.json`];
+    for (const u of urls) {
+      try {
+        const resp = await fetch(u, { cache: 'default' });
+        if (!resp.ok) continue;
+        const payload = await resp.json();
+        const byCode = payload && payload.byCode && typeof payload.byCode === 'object' ? payload.byCode : null;
+        if (byCode && Object.keys(byCode).length >= 50) {
+          STATE.growwMap = byCode;
+          const byName = {};
+          for (const slug of Object.values(byCode)) {
+            if (typeof slug !== 'string' || !slug) continue;
+            const norm = normalizeGrowwName(slug.replace(/-/g, ' '));
+            if (norm && !byName[norm]) byName[norm] = slug;
+          }
+          STATE.growwByName = byName;
+          STATE.growwMapLoaded = true;
+          refreshVisibleGrowwLinks();
+          return;
+        }
+      } catch (_) {}
+    }
+    STATE.growwMapLoaded = true;
+  }
+
   // ---------- Accessibility Focus Trap, Honest Input Validation & Helpers ----------
   let activeTrapCleanup = null;
   let lastTriggerBeforeModal = null;
@@ -1311,13 +1463,26 @@
       ]));
 
       const links = resolveAmcLinks(fund);
+      const groww = resolveGrowwLink(fund);
       const idCopyText = fund.isin ? `${fund.code} / ${fund.isin}` : String(fund.code);
       const copyBtn = el('button', {
         class: 'btn btn-secondary btn-sm', type: 'button',
         onclick: () => copyTextWithFeedback(idCopyText, copyBtn, 'Copied!'),
       }, fund.isin ? 'Copy Code & ISIN' : 'Copy AMFI Code');
 
-      const bridgeBtns = [];
+      const growwBtn = el('a', {
+        class: 'btn btn-groww btn-sm',
+        href: groww.url,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        'data-groww-code': String(fund.code || ''),
+        'data-groww-name': fund.name || '',
+        'data-groww-label': 'Open on Groww (Direct) ↗',
+        title: groww.exact ? `Open ${fund.name} Direct Growth on Groww` : `Find ${fund.name} on Groww`,
+      }, 'Open on Groww (Direct) ↗');
+      if (!groww.exact) hydrateGrowwAnchor(growwBtn, fund, 'Open on Groww (Direct) ↗');
+
+      const bridgeBtns = [growwBtn];
       if (links.schemeUrl) {
         bridgeBtns.push(el('a', { class: 'btn btn-secondary btn-sm', href: links.schemeUrl, target: '_blank', rel: 'noopener noreferrer', style: { textDecoration: 'none' } }, 'Official Scheme Page (Direct) ↗'));
         bridgeBtns.push(el('a', { class: 'btn btn-secondary btn-sm', href: links.factsheetUrl, target: '_blank', rel: 'noopener noreferrer', style: { textDecoration: 'none' } }, 'AMC Factsheets & PDFs ↗'));
@@ -1333,8 +1498,8 @@
       bridgeBtns.push(copyBtn);
 
       nodes.push(el('div', { class: 'drawer-bridge-box', style: { marginTop: '12px' } }, [
-        el('div', { class: 'eyebrow-inline', style: { marginBottom: '6px' } }, 'OFFICIAL DISCLOSURES & HOLDINGS BRIDGE'),
-        el('p', { class: 'micro-note', style: { margin: '0 0 10px' } }, 'Verify monthly stock holdings, sector weights, riskometer, and Scheme Information Document (SID) directly from official filings (zero broker referrals):'),
+        el('div', { class: 'eyebrow-inline', style: { marginBottom: '6px' } }, 'OFFICIAL DISCLOSURES & DIRECT INVEST BRIDGE'),
+        el('p', { class: 'micro-note', style: { margin: '0 0 10px' } }, 'Open the Direct Growth scheme directly on Groww (zero affiliate/referral links), or verify monthly stock holdings, sector weights, riskometer, and Scheme Information Document (SID) from official filings:'),
         el('div', { class: 'drawer-actions-bar' }, bridgeBtns),
       ]));
 
@@ -2302,6 +2467,7 @@
                   <div class="rec-fund-foot-left">
                     <button class="star-btn ${STATE.watchlist.has(f.code) ? 'is-starred' : ''}" data-star="${esc(f.code)}" type="button" title="${STATE.watchlist.has(f.code) ? 'Remove from Watchlist' : 'Add to Watchlist'}" aria-label="Toggle watchlist">${STATE.watchlist.has(f.code) ? '★' : '☆'}</button>
                     <button class="btn btn-secondary btn-sm cmp-toggle-btn ${STATE.compareCodes.includes(f.code) ? 'is-picked' : ''}" data-cmp="${esc(f.code)}" type="button">${STATE.compareCodes.includes(f.code) ? '✓ Compared' : '+ Compare'}</button>
+                    <a class="btn btn-groww btn-sm" href="${esc(resolveGrowwLink(f).url)}" target="_blank" rel="noopener noreferrer" data-groww-code="${esc(f.code)}" data-groww-name="${esc(f.name)}" data-groww-label="Open on Groww ↗" title="Open ${esc(f.name)} on Groww">Open on Groww ↗</a>
                   </div>
                   <button class="btn btn-secondary btn-sm gd-bt-btn" data-code="${esc(f.code)}" type="button">Check Historically →</button>
                 </div>
@@ -3945,6 +4111,31 @@
     const regimeTag = taxRegime === 'historical' ? 'Historical tax rules' : "Today's FY25–26 rules";
     const feeInfo = fmtFundFeeShort(bt.fund);
 
+    const btActionBar = $('btFundActionBar');
+    if (btActionBar) {
+      const g = resolveGrowwLink(bt.fund);
+      const growwLink = el('a', {
+        class: 'btn btn-groww btn-sm',
+        href: g.url,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        'data-groww-code': String(bt.fund.code || ''),
+        'data-groww-name': bt.fund.name || '',
+        'data-groww-label': 'Open on Groww (Direct) ↗',
+        title: g.exact ? `Open ${bt.fund.name} Direct Growth on Groww` : `Find ${bt.fund.name} on Groww`,
+      }, 'Open on Groww (Direct) ↗');
+      if (!g.exact) hydrateGrowwAnchor(growwLink, bt.fund, 'Open on Groww (Direct) ↗');
+      btActionBar.replaceChildren(
+        growwLink,
+        el('button', {
+          class: 'btn btn-secondary btn-sm',
+          type: 'button',
+          onclick: () => openFundDrawer(bt.fund.code),
+        }, 'Open Fund Overview & Disclosures'),
+        el('span', { class: 'micro-note', style: { marginLeft: 'auto' } }, `${bt.fund.amc || 'AMFI'} · #${bt.fund.code}${bt.fund.isin ? ` · ${bt.fund.isin}` : ''}`)
+      );
+    }
+
     $('btKpiGrid').innerHTML = `
       <div class="kpi-card">
         <div class="kpi-label">Your Post-Tax XIRR</div>
@@ -4523,6 +4714,7 @@
     });
     $('btnExportReport').addEventListener('click', exportReport);
 
+    void loadGrowwMap();
     STATE.dataset = await loadUniverseDataset();
 
     const meta = STATE.dataset.meta;

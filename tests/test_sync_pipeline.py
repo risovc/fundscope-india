@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import unittest
@@ -213,6 +214,21 @@ class TestSyncPipeline(unittest.TestCase):
         res = sync.build_benchmark_series("NIFTY50_TRI", cat, funds, dates, template)
         dec_ret = res["navs"][-1] / res["navs"][-2] - 1.0
         self.assertAlmostEqual(dec_ret, 0.01, places=4)
+
+    def test_groww_map_payload_and_bundled_file(self):
+        payload = sync.build_groww_map_payload({"150659": "lic-mf-multi-cap-fund-direct-growth"}, "2026-12-28")
+        self.assertEqual(payload["count"], 1)
+        self.assertEqual(payload["byCode"]["150659"], "lic-mf-multi-cap-fund-direct-growth")
+
+        bundled = os.path.join(ROOT, "data", "groww-map.json")
+        self.assertTrue(os.path.exists(bundled), "data/groww-map.json should be bundled")
+        with open(bundled, "r", encoding="utf-8") as fh:
+            doc = json.load(fh)
+        by_code = doc.get("byCode") or {}
+        self.assertGreaterEqual(len(by_code), 1000)
+        self.assertEqual(by_code.get("150659"), "lic-mf-multi-cap-fund-direct-growth")
+        self.assertEqual(by_code.get("152071"), "whiteoak-capital-multi-cap-fund-direct-growth")
+        self.assertEqual(by_code.get("122639"), "parag-parikh-long-term-value-fund-direct-growth")
 
 
 if __name__ == "__main__":

@@ -4288,6 +4288,29 @@ summary:focus-visible {
   border-color: var(--border-strong);
 }
 
+.btn-groww {
+  border-color: rgba(22, 112, 84, 0.36);
+  background: var(--green-soft);
+  color: var(--green);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.btn-groww:hover {
+  background: var(--green);
+  border-color: var(--green);
+  color: #FFFFFF;
+  text-decoration: none;
+}
+
+[data-theme="dark"] .btn-groww {
+  border-color: rgba(52, 211, 153, 0.38);
+}
+
+[data-theme="dark"] .btn-groww:hover {
+  color: #0B1120;
+}
+
 .badge {
   border-color: transparent;
   border-radius: 6px;
