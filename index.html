@@ -92,7 +92,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261216a" />
+  <link rel="stylesheet" href="styles.css?v=20261228b" />
 </head>
 <body>
   <a href="#mainContent" class="skip-link">Skip to main content</a>
@@ -116,6 +116,10 @@
         <button class="tab-btn" data-tab="tab-method" data-crumb="METHODOLOGY" type="button">How It Works</button>
         <span class="nav-divider" aria-hidden="true"></span>
         <a class="nav-ext-link" href="/stocks/">Stocks</a>
+        <div class="mobile-nav-actions">
+          <button id="btnMobileImport" class="mobile-nav-util-btn" type="button">Import Data / Live AMFI</button>
+          <button id="btnMobileExport" class="mobile-nav-util-btn" type="button">Export Report</button>
+        </div>
       </nav>
 
       <div class="header-utilities">
@@ -135,10 +139,19 @@
     </div>
   </header>
 
-  <!-- Subtle Provenance Hairline Strip -->
+  <!-- Compact Provenance Status Strip (expandable for full AMFI / methodology note) -->
   <div id="provenanceBanner" class="provenance-strip" role="region" aria-label="Dataset Provenance">
     <div class="provenance-inner">
-      <span id="provenanceText">Loading research dataset metadata…</span>
+      <details id="provenanceDetails" class="provenance-details">
+        <summary class="provenance-summary-row">
+          <span class="provenance-dot" aria-hidden="true"></span>
+          <span id="provenanceSummary" class="provenance-summary-text">Loading research dataset metadata…</span>
+          <span class="provenance-toggle-label">Details</span>
+        </summary>
+        <div class="provenance-expanded">
+          <span id="provenanceText">Loading research dataset metadata…</span>
+        </div>
+      </details>
       <button id="btnCloseBanner" class="banner-close" type="button" aria-label="Dismiss note">×</button>
     </div>
   </div>
@@ -146,60 +159,104 @@
   <main id="mainContent" class="main-container" tabindex="-1">
     <!-- ==================== TAB 1: FIND MY FUNDS (PLAIN-ENGLISH GUIDE) ==================== -->
     <section id="tab-guide" class="tab-pane active">
-      <header class="doc-hero">
-        <div class="eyebrow-row">
-          <span class="status-pill"><span class="status-dot"></span>MUTUAL FUND RESEARCH · INDIA</span>
-          <span id="dataModeBadge" class="meta-tag">LOADING DATASET…</span>
+      <header class="doc-hero doc-hero-guide">
+        <svg class="hero-terrain" viewBox="0 0 560 205" preserveAspectRatio="xMaxYMax meet" aria-hidden="true">
+          <defs>
+            <linearGradient id="fs-hero-fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".38" stop-color="white"/><stop offset=".93" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient>
+            <linearGradient id="fs-hero-mist" x2="0" y2="1"><stop stop-color="white"/><stop offset=".75" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient>
+            <mask id="fs-hero-soft"><rect width="560" height="205" fill="url(#fs-hero-fade)"/></mask>
+            <mask id="fs-hero-base"><rect width="560" height="205" fill="url(#fs-hero-mist)"/></mask>
+            <pattern id="fs-hero-hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(32)"><path d="M0 0V4" stroke="#5276ad" stroke-width="1"/></pattern>
+            <path id="fs-hero-ridge" d="M0 198Q57 153 92 162T167 164Q202 161 246 135T324 123Q359 135 391 119T451 103Q470 104 497 92T560 83V206H0Z"/>
+          </defs>
+          <g mask="url(#fs-hero-soft)"><g mask="url(#fs-hero-base)">
+            <circle cx="387" cy="82" r="43" fill="#f2dbb6"/>
+            <path d="M51 148 109 128 124 129 163 116 175 116 229 91 242 93 270 83 286 86 340 63 375 82 408 90 437 79 460 84 481 71 496 74 560 49V205H0Z" fill="#e5eaf0"/>
+            <path d="M33 150Q85 139 131 146T207 127L262 104 285 103 329 86 367 100 394 98 446 81 457 83 510 56 560 73V205H0Z" fill="#d3deee"/>
+            <path d="M0 171Q70 151 104 154T201 140Q250 110 299 118T367 122Q392 113 432 98T496 91Q518 92 560 68V205H0Z" fill="#becee5"/>
+            <use href="#fs-hero-ridge" fill="#a6bddd"/>
+            <use href="#fs-hero-ridge" fill="url(#fs-hero-hatch)" opacity=".65"/>
+            <path d="M1 188Q97 149 157 154T278 168Q328 176 394 159T469 129Q507 108 560 119V205H0Z" fill="#89a7d1"/>
+            <path d="M141 205Q218 186 259 189T356 176Q404 164 426 163T489 140Q526 124 560 127V205Z" fill="#688ab9"/>
+            <path d="M273 64q6-2 11 3 3-6 10-6m-43 17q4-2 8 2 2-5 8-5m36-28q5 0 8 3 3-5 8-5" stroke="#778eab" fill="none" stroke-width="1.4" stroke-linecap="round"/>
+          </g></g>
+        </svg>
+        <div class="doc-hero-copy">
+          <div class="eyebrow-row">
+            <span class="status-pill"><span class="status-dot"></span>MUTUAL FUND RESEARCH · INDIA</span>
+            <span id="dataModeBadge" class="meta-tag">LOADING DATASET…</span>
+          </div>
+          <h1 class="doc-title">Find the right mutual fund <em>categories &amp; funds</em> for your goal</h1>
+          <p class="pane-lead">Past #1 returns rarely repeat. Matching your holding horizon, keeping Direct-plan fees low, and selecting funds that cushion market crashes gives you the highest historical odds. Specify your parameters below.</p>
         </div>
-        <h1 class="doc-title">Find the right mutual fund <em>categories &amp; funds</em> for your goal</h1>
-        <p class="pane-lead">Past #1 returns rarely repeat. Matching your holding horizon, keeping Direct-plan fees low, and selecting funds that cushion market crashes gives you the highest historical odds. Specify your parameters below.</p>
       </header>
 
+      <!-- Adaptive 2-Column Workbench: Inputs + Recommended Blueprint -->
+      <div class="guide-workbench">
       <!-- Guided 4-Parameter Specification Panel -->
       <div class="card wizard-card">
+        <div class="wizard-head">
+          <h2 class="wizard-title">Your inputs</h2>
+        </div>
         <div class="wizard-grid">
-          <div class="field">
-            <label for="gdYears">01 · HOLDING TIMEFRAME — <strong id="gdYearsLabel" class="accent-text">5 Years</strong></label>
-            <div class="quick-pills" id="gdHorizonPills">
-              <button type="button" class="pill-btn" data-years="0.5">&lt; 1 Yr</button>
-              <button type="button" class="pill-btn" data-years="2">2 Yrs</button>
-              <button type="button" class="pill-btn active" data-years="5">5 Yrs</button>
-              <button type="button" class="pill-btn" data-years="7">7 Yrs</button>
-              <button type="button" class="pill-btn" data-years="10">10+ Yrs</button>
+          <div class="field wizard-field">
+            <div class="field-head-split">
+              <label for="gdYears">Holding timeframe</label>
+              <strong id="gdYearsLabel" class="accent-text horizon-readout">5 Years</strong>
             </div>
             <input id="gdYears" type="range" min="0.5" max="12" step="0.5" value="5" />
-            <div class="range-ticks"><span>6M</span><span>2Y</span><span>5Y</span><span>8Y</span><span>12Y</span></div>
+            <div class="range-ticks range-ticks-linear" aria-hidden="true">
+              <span style="left:0%">6M</span>
+              <span style="left:13.04%">2Y</span>
+              <span style="left:39.13%">5Y</span>
+              <span style="left:65.22%">8Y</span>
+              <span style="left:100%">12Y</span>
+            </div>
+            <div class="quick-pills horizon-pills" id="gdHorizonPills">
+              <button type="button" class="pill-btn" data-years="0.5" aria-label="Less than 1 year">&lt; 1Y</button>
+              <button type="button" class="pill-btn" data-years="2" aria-label="2 years">2Y</button>
+              <button type="button" class="pill-btn active" data-years="5" aria-label="5 years">5Y</button>
+              <button type="button" class="pill-btn" data-years="7" aria-label="7 years">7Y</button>
+              <button type="button" class="pill-btn" data-years="10" aria-label="10 or more years">10Y+</button>
+            </div>
           </div>
 
-          <div class="field">
+          <div class="field wizard-field">
             <div class="field-head-split">
-              <label for="gdAmount" id="gdAmountLabel">02 · INVESTMENT SCHEDULE &amp; AMOUNT (₹)</label>
-              <div class="mini-seg" id="gdGoalModePills" role="group" aria-label="Calculator direction">
+              <label for="gdAmount" id="gdAmountLabel">Investment</label>
+              <div class="mini-seg wizard-seg" id="gdGoalModePills" role="group" aria-label="Calculator direction">
                 <button type="button" class="mini-seg-btn active" data-goal-mode="invest">Budget</button>
                 <button type="button" class="mini-seg-btn" data-goal-mode="target">Target Goal</button>
               </div>
             </div>
-            <div class="inline-pair cols-3-compact">
-              <select id="gdMode" aria-label="Investment mode">
+            <div class="wizard-amount-box">
+              <span class="inr-prefix" aria-hidden="true">₹</span>
+              <input id="gdAmount" type="number" min="1000" step="1000" value="15000" aria-label="Investment amount in rupees" />
+              <input id="gdTargetCorpus" class="hidden" type="number" min="50000" step="100000" value="2500000" aria-label="Desired target corpus in rupees" />
+              <select id="gdMode" class="wizard-mode-select" aria-label="Investment mode">
                 <option value="sip" selected>Monthly SIP</option>
                 <option value="lumpsum">One-Time Lump Sum</option>
               </select>
-              <input id="gdAmount" type="number" min="1000" step="1000" value="15000" aria-label="Investment amount in rupees" />
-              <input id="gdTargetCorpus" class="hidden" type="number" min="50000" step="100000" value="2500000" aria-label="Desired target corpus in rupees" />
-              <select id="gdStepUp" aria-label="Annual SIP step-up percentage" title="Increase SIP automatically every year as income grows">
+            </div>
+            <div class="wizard-stepup-row">
+              <label for="gdStepUp" class="stepup-inline-label">Annual step-up</label>
+              <select id="gdStepUp" class="wizard-stepup-select" aria-label="Annual SIP step-up percentage" title="Increase SIP automatically every year as income grows">
                 <option value="0" selected>0% Step-Up</option>
                 <option value="5">+5%/yr Step-Up</option>
                 <option value="10">+10%/yr Step-Up</option>
                 <option value="15">+15%/yr Step-Up</option>
               </select>
             </div>
-            <span id="gdAmountHelp" class="field-help">Computes exact ₹ allocation split, optional annual SIP step-up, and post-tax outcome range.</span>
             <span id="gdAmountPreview" class="inr-preview mono"></span>
+            <span id="gdAmountHelp" class="field-help">Computes exact ₹ allocation split, optional annual SIP step-up, and post-tax outcome range.</span>
             <span id="gdAmountError" class="field-error hidden" role="alert"></span>
           </div>
 
-          <div class="field">
-            <label>03 · DRAWDOWN COMFORT (IF MARKETS DROP 30%)</label>
+          <div class="field wizard-field">
+            <div class="field-head-split">
+              <label>Drawdown comfort</label>
+              <span class="field-sub-hint">If markets drop 30%</span>
+            </div>
             <div class="risk-cards" id="gdRiskGroup" role="radiogroup" aria-label="Risk comfort">
               <button type="button" class="risk-opt" data-risk="low">
                 <strong>Stay Safe</strong>
@@ -216,8 +273,8 @@
             </div>
           </div>
 
-          <div class="field">
-            <label for="gdTaxSlab">04 · MARGINAL INCOME TAX BRACKET</label>
+          <div class="field wizard-field">
+            <label for="gdTaxSlab">Income tax bracket</label>
             <select id="gdTaxSlab">
               <option value="0">0% – 10% (Lower bracket)</option>
               <option value="20">20% Slab</option>
@@ -262,6 +319,7 @@
           </div>
         </div>
       </div>
+      </div><!-- /.guide-workbench -->
 
       <!-- Shortlisted Funds Per Recommended Category -->
       <div class="section-divider-head">
@@ -284,10 +342,11 @@
       </div>
 
       <!-- Collapsible All-7-Categories Horizon Comparison -->
-      <details class="card details-card">
+      <details class="card details-card matrix-details-card">
         <summary class="details-summary">
           <span>Full 7-Category Historical Horizon Matrix (Loss Probabilities &amp; Max Drawdowns)</span>
-          <span class="meta-tag">EXPAND MATRIX ↓</span>
+          <span class="meta-tag matrix-toggle-open">EXPAND MATRIX ↓</span>
+          <span class="meta-tag matrix-toggle-close">COLLAPSE MATRIX ↑</span>
         </summary>
         <div id="horizonCardsGrid" class="horizon-grid" style="margin-top:16px;"></div>
       </details>
@@ -319,8 +378,8 @@
         </div>
       </div>
 
-      <div class="two-col-layout">
-        <div class="card">
+      <div class="two-col-layout screener-controls-row">
+        <div class="card card-quiet">
           <div class="card-head">
             <h3>Universe Filter</h3>
             <span class="meta-tag">SEBI CLASSIFICATION</span>
@@ -376,7 +435,7 @@
           <div id="scrSubStyleBar" class="substyle-bar hidden" role="group" aria-label="SEBI Sub-Category Peer Filter"></div>
         </div>
 
-        <div class="card">
+        <div class="card card-quiet">
           <div class="card-head">
             <h3>Custom Rule Weights</h3>
             <div class="preset-chips">
@@ -1228,7 +1287,7 @@
       </header>
 
       <!-- 4-Step Pipeline -->
-      <div class="card">
+      <div class="card method-steps-card">
         <div class="card-head">
           <h3>Our 4-Step Fund Selection Process</h3>
           <span class="meta-tag">ZERO BLACK BOX · DETERMINISTIC RULES</span>
@@ -1579,14 +1638,15 @@
   </footer>
 
   <script src="engine.js?v=20261216a"></script>
-  <script src="charts.js?v=20261216a"></script>
-  <script src="app.js?v=20261216a"></script>
+  <script src="charts.js?v=20261228b"></script>
+  <script src="app.js?v=20261228b"></script>
 <!--
   Drop-in Static Methodology & Tax Guide for invest.chakrabortty.in (repo: risovc/fundscope-india)
   Paste directly in raw index.html BELOW the main app container (outside modals/tabs)
   so Googlebot and readers can inspect the full quantitative methodology in raw HTML source.
 -->
-<section id="fundscope-methodology-guide" aria-label="FundScope India Methodology and Tax Reference" style="max-width:1100px; margin:48px auto; padding:32px 24px; border-top:1px solid rgba(148,163,184,0.2); line-height:1.75;">
+<section id="fundscope-methodology-guide" class="methodology-appendix" aria-label="FundScope India Methodology and Tax Reference">
+  <div class="methodology-appendix-inner">
     <h2>Quantitative Mutual Fund Selection, Walk-Forward Backtesting &amp; Indian Tax Methodology</h2>
     <p>
         Choosing Indian mutual funds by sorting last year's top-performing schemes is one of the most reliable ways for retail investors to buy high and underperform over a full market cycle. Point-to-point trailing returns are heavily sensitive to recent market regimes—a single momentum rally in small-cap or sectoral stocks can make a volatile fund appear unbeatable right before a 35% drawdown. <strong>FundScope India</strong> replaces point-in-time return chasing with empirical, browser-native quantitative evaluation over historical <strong>AMFI Direct-Growth Net Asset Value (NAV)</strong> data spanning more than a decade of Indian bull, bear, and sideways cycles.
@@ -1641,22 +1701,23 @@
     <p>
         <em>Disclaimer: FundScope India is an educational historical analytics tool and does not constitute SEBI-registered investment or tax advice. Mutual fund investments are subject to market risks, and tax laws may change. Review our <a href="https://chakrabortty.in/terms">Terms &amp; Disclaimer</a> and <a href="https://chakrabortty.in/privacy-policy">Privacy Policy</a>.</em>
     </p>
+  </div>
 </section>
   <!--
   Drop-in Persistent Trust Footer for ALL chakrabortty.in subdomains:
   Paste before </body> in psv_cal, ppi_hdpe, fundscope-india, and moire.
 -->
-<footer class="ck-trust-footer" style="margin-top:48px; padding:28px 20px; border-top:1px solid rgba(148,163,184,0.2); font-family:system-ui,-apple-system,sans-serif; font-size:0.875rem; color:#94a3b8;">
-    <div style="max-width:1120px; margin:0 auto; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:14px;">
-        <p style="margin:0;">
-            &copy; 2026 <a href="https://chakrabortty.in/" style="color:inherit; text-decoration:underline;">Chakrabortty.in</a> · Calculations execute locally in your browser for preliminary &amp; educational use.
+<footer class="ck-trust-footer">
+    <div class="ck-trust-footer-inner">
+        <p class="ck-trust-copy">
+            &copy; 2026 <a href="https://chakrabortty.in/">Chakrabortty.in</a> · Calculations execute locally in your browser for preliminary &amp; educational use.
         </p>
-        <nav aria-label="Platform legal links" style="display:flex; flex-wrap:wrap; gap:16px;">
-            <a href="https://chakrabortty.in/" style="color:#60a5fa; text-decoration:none;">Platform Hub</a>
-            <a href="https://chakrabortty.in/about" style="color:#60a5fa; text-decoration:none;">About</a>
-            <a href="https://chakrabortty.in/privacy-policy" style="color:#60a5fa; text-decoration:none;">Privacy Policy</a>
-            <a href="https://chakrabortty.in/terms" style="color:#60a5fa; text-decoration:none;">Terms &amp; Disclaimer</a>
-            <a href="https://chakrabortty.in/contact" style="color:#60a5fa; text-decoration:none;">Contact</a>
+        <nav class="ck-trust-links" aria-label="Platform legal links">
+            <a href="https://chakrabortty.in/">Platform Hub</a>
+            <a href="https://chakrabortty.in/about">About</a>
+            <a href="https://chakrabortty.in/privacy-policy">Privacy Policy</a>
+            <a href="https://chakrabortty.in/terms">Terms &amp; Disclaimer</a>
+            <a href="https://chakrabortty.in/contact">Contact</a>
         </nav>
     </div>
 </footer>

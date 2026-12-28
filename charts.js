@@ -10,6 +10,47 @@
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
+  // Responsive SVG width helper + debounced ResizeObserver so axis text stays legible on phones
+  const chartRegistry = new WeakMap();
+  const chartObserver = typeof ResizeObserver === 'function'
+    ? new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const el = entry.target;
+          const rec = chartRegistry.get(el);
+          if (!rec) continue;
+          const w = Math.round(entry.contentRect.width);
+          if (w >= 160 && Math.abs(w - rec.lastW) >= 24) {
+            clearTimeout(rec.timer);
+            rec.timer = setTimeout(() => {
+              const latest = chartRegistry.get(el);
+              if (latest && Math.round(el.clientWidth) >= 160) {
+                latest.lastW = Math.round(el.clientWidth);
+                latest.fn();
+              }
+            }, 90);
+          }
+        }
+      })
+    : null;
+
+  function registerResponsive(container, width, fn) {
+    if (!chartObserver || !container) return;
+    const existing = chartRegistry.get(container);
+    if (existing) {
+      clearTimeout(existing.timer);
+      existing.fn = fn;
+      if (container.clientWidth >= 160) existing.lastW = Math.round(container.clientWidth);
+    } else {
+      chartRegistry.set(container, { lastW: container.clientWidth >= 160 ? Math.round(container.clientWidth) : width, timer: null, fn });
+      chartObserver.observe(container);
+    }
+  }
+
+  function measureWidth(container, fallback, minW, maxW) {
+    const raw = container && container.clientWidth ? Math.round(container.clientWidth) : fallback;
+    return Math.max(minW, Math.min(maxW, raw || fallback));
+  }
+
   function sEl(tag, attrs, text) {
     const el = document.createElementNS(SVG_NS, tag);
     if (attrs) {
@@ -90,17 +131,20 @@
    */
   function renderLineChart(container, series, options) {
     const opts = options || {};
-    const W = 680;
-    const H = 290;
-    const pad = { top: 20, right: 20, bottom: 36, left: 66 };
+    const W = measureWidth(container, 680, 290, 780);
+    const isNarrow = W < 460;
+    const H = isNarrow ? 225 : (opts.height || 275);
+    const pad = isNarrow ? { top: 16, right: 12, bottom: 30, left: 52 } : { top: 20, right: 20, bottom: 34, left: 66 };
+    const tickFs = isNarrow ? 11.5 : 12;
     const plotW = W - pad.left - pad.right;
     const plotH = H - pad.top - pad.bottom;
 
     const validSeries = series.filter((s) => s.points && s.points.length >= 2);
     if (!validSeries.length) {
-      container.innerHTML = '<div class="micro-note">Insufficient series data to render chart.</div>';
+      container.replaceChildren(hEl('div', { class: 'micro-note' }, 'Insufficient series data to render chart.'));
       return;
     }
+    registerResponsive(container, W, () => renderLineChart(container, series, options));
 
     let minY = Infinity;
     let maxY = -Infinity;
@@ -128,23 +172,24 @@
     const yOf = (val) => pad.top + plotH - ((val - minY) / (maxY - minY)) * plotH;
 
     // Gridlines
-    const yTicks = 5;
+    const yTicks = isNarrow ? 4 : 5;
     let gridSvg = '';
     for (let k = 0; k <= yTicks; k++) {
       const val = minY + (k / yTicks) * (maxY - minY);
       const y = yOf(val);
       gridSvg += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-dasharray="3,3" />`;
-      gridSvg += `<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="10.5" font-family="var(--font-mono)">${esc(fmtAxis(val))}</text>`;
+      gridSvg += `<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="${tickFs}" font-family="var(--font-mono)">${esc(fmtAxis(val))}</text>`;
     }
 
     // X-axis date ticks (use first series dates)
     const refPts = validSeries[0].points;
-    const xTickCount = Math.min(5, refPts.length - 1);
+    const xTickCount = Math.min(isNarrow ? 3 : 5, refPts.length - 1);
     for (let k = 0; k <= xTickCount; k++) {
       const idx = Math.round((k / Math.max(1, xTickCount)) * (refPts.length - 1));
       const x = xOf(idx, refPts.length);
-      const dtLabel = refPts[idx].date.slice(0, 7);
-      gridSvg += `<text x="${x.toFixed(1)}" y="${H - 10}" text-anchor="${k === xTickCount ? 'end' : 'middle'}" fill="var(--text-muted)" font-size="10.5" font-family="var(--font-mono)">${esc(dtLabel)}</text>`;
+      const dtLabel = isNarrow ? refPts[idx].date.slice(2, 7) : refPts[idx].date.slice(0, 7);
+      const anchor = k === 0 ? 'start' : k === xTickCount ? 'end' : 'middle';
+      gridSvg += `<text x="${x.toFixed(1)}" y="${H - 8}" text-anchor="${anchor}" fill="var(--text-muted)" font-size="${tickFs}" font-family="var(--font-mono)">${esc(dtLabel)}</text>`;
     }
 
     // Optional vertical event marker (e.g. Review Switch Date)
@@ -272,15 +317,17 @@
    */
   function renderSignalIcChart(container, signalIC) {
     if (!signalIC || !signalIC.length) {
-      container.innerHTML = '<div class="micro-note">Need at least 4 eligible funds in category to measure cross-sectional Rank IC.</div>';
+      container.replaceChildren(hEl('div', { class: 'micro-note' }, 'Need at least 4 eligible funds in category to measure cross-sectional Rank IC.'));
       return;
     }
-    const W = 620;
-    const rowH = 34;
-    const pad = { top: 26, right: 24, bottom: 24, left: 168 };
+    const W = measureWidth(container, 620, 320, 680);
+    const isNarrow = W < 460;
+    const rowH = isNarrow ? 36 : 34;
+    const pad = isNarrow ? { top: 26, right: 14, bottom: 20, left: 132 } : { top: 26, right: 24, bottom: 24, left: 168 };
     const H = pad.top + pad.bottom + signalIC.length * rowH;
     const plotW = W - pad.left - pad.right;
     const midX = pad.left + plotW * 0.5;
+    registerResponsive(container, W, () => renderSignalIcChart(container, signalIC));
     const maxAbs = Math.max(0.5, ...signalIC.map((s) => Math.max(Math.abs(s.avgReturnIC), Math.abs(s.avgSafetyIC))));
 
     const xOf = (v) => midX + (v / maxAbs) * (plotW * 0.48);
@@ -443,11 +490,13 @@
       return;
     }
 
-    const W = 920;
-    const H = 264;
-    const pad = { top: 24, right: 30, bottom: 38, left: 64 };
+    const W = measureWidth(container, 920, 310, 1080);
+    const isNarrow = W < 500;
+    const H = isNarrow ? 250 : 284;
+    const pad = isNarrow ? { top: 22, right: 16, bottom: 38, left: 48 } : { top: 24, right: 32, bottom: 42, left: 64 };
     const plotW = W - pad.left - pad.right;
     const plotH = H - pad.top - pad.bottom;
+    registerResponsive(container, W, () => renderScatterChart(container, rows, options));
 
     const rawXs = pts.map((p) => spec.getX(p));
     const rawYs = pts.map((p) => spec.getY(p));
@@ -550,8 +599,9 @@
         class: 'scatter-dot',
         cx: cx.toFixed(1),
         cy: cy.toFixed(1),
-        r: p.fund.isIndex ? '6.5' : '5.2',
+        r: p.fund.isIndex ? '6' : '4.6',
         fill,
+        'fill-opacity': p.fund.isIndex ? '0.95' : '0.84',
         stroke: 'var(--bg-surface)',
         'stroke-width': '1.4',
         style: 'cursor:pointer',
@@ -592,7 +642,8 @@
       const estW = Math.min(148, shortName.length * 6.5);
       const boxX = flipLeft ? lblX - estW : lblX;
       const boxY = cy - 8;
-      let showLabel = !dense || p.fund.isIndex || idx < 3 || idx === bestDefIdx || idx === bestRetIdx;
+      let showLabel = !dense || p.fund.isIndex || idx < (isNarrow ? 1 : 3) || idx === bestDefIdx || idx === bestRetIdx;
+      if (isNarrow && pts.length > 8 && !p.fund.isIndex && idx !== 0 && idx !== bestRetIdx) showLabel = false;
       if (showLabel && (boxX < pad.left + 2 || boxX + estW > W - pad.right - 2)) showLabel = false;
       if (showLabel && (collidesLabel(boxX, boxY, estW, 14) || collidesDot(boxX, boxY, estW, 14, idx))) showLabel = false;
       if (showLabel) {
@@ -631,11 +682,14 @@
       return;
     }
 
-    const W = 680;
-    const H = opts.height || 240;
-    const pad = { top: 18, right: 20, bottom: 34, left: 60 };
+    const W = measureWidth(container, 680, 290, 780);
+    const isNarrow = W < 460;
+    const H = isNarrow ? 210 : (opts.height || 240);
+    const pad = isNarrow ? { top: 16, right: 12, bottom: 30, left: 46 } : { top: 18, right: 20, bottom: 34, left: 60 };
+    const tickFs = isNarrow ? 11.5 : 12;
     const plotW = W - pad.left - pad.right;
     const plotH = H - pad.top - pad.bottom;
+    registerResponsive(container, W, () => renderDrawdownChart(container, fundPts, benchPts, options));
 
     let minY = -0.02;
     for (const s of series) {
@@ -663,19 +717,19 @@
       }));
       svg.appendChild(sEl('text', {
         x: pad.left - 8, y: (y + 4).toFixed(1), 'text-anchor': 'end',
-        fill: 'var(--text-muted)', 'font-size': '10.5', 'font-family': 'var(--font-mono)',
+        fill: 'var(--text-muted)', 'font-size': tickFs, 'font-family': 'var(--font-mono)',
       }, `${(val * 100).toFixed(0)}%`));
     }
 
     const refPts = series[0].points;
-    const xTickCount = Math.min(5, refPts.length - 1);
+    const xTickCount = Math.min(isNarrow ? 3 : 5, refPts.length - 1);
     for (let k = 0; k <= xTickCount; k++) {
       const idx = Math.round((k / Math.max(1, xTickCount)) * (refPts.length - 1));
       svg.appendChild(sEl('text', {
-        x: xOf(idx, refPts.length).toFixed(1), y: H - 10,
-        'text-anchor': k === xTickCount ? 'end' : 'middle',
-        fill: 'var(--text-muted)', 'font-size': '10.5', 'font-family': 'var(--font-mono)',
-      }, refPts[idx].date.slice(0, 7)));
+        x: xOf(idx, refPts.length).toFixed(1), y: H - 8,
+        'text-anchor': k === 0 ? 'start' : k === xTickCount ? 'end' : 'middle',
+        fill: 'var(--text-muted)', 'font-size': tickFs, 'font-family': 'var(--font-mono)',
+      }, isNarrow ? refPts[idx].date.slice(2, 7) : refPts[idx].date.slice(0, 7)));
     }
 
     const focusDots = [];
@@ -765,40 +819,50 @@
    */
   function renderFanChart(container, path) {
     if (!path || path.length < 2) {
-      container.innerHTML = '<div class="micro-note">Not enough history to draw a growth range for this timeframe.</div>';
+      container.replaceChildren(hEl('div', { class: 'micro-note' }, 'Not enough history to draw a growth range for this timeframe.'));
       return;
     }
     const money = fmtInrShort;
-    const W = 920;
-    const H = 280;
-    const pad = { top: 16, right: 24, bottom: 34, left: 66 };
+    const W = measureWidth(container, 700, 280, 920);
+    const isNarrow = W < 460;
+    const H = isNarrow ? 210 : 238;
+    const pad = isNarrow ? { top: 14, right: 12, bottom: 28, left: 48 } : { top: 16, right: 18, bottom: 32, left: 58 };
+    const tickFs = isNarrow ? 11.5 : 12;
     const plotW = W - pad.left - pad.right;
     const plotH = H - pad.top - pad.bottom;
     const maxM = path[path.length - 1].month;
     const maxY = Math.max(...path.map((p) => Math.max(p.p90, p.invested))) * 1.06;
     const xOf = (m) => pad.left + (m / maxM) * plotW;
     const yOf = (v) => pad.top + plotH - (v / maxY) * plotH;
+    registerResponsive(container, W, () => renderFanChart(container, path));
 
     let svg = '';
     for (let k = 0; k <= 4; k++) {
       const val = (k / 4) * maxY;
       const y = yOf(val).toFixed(1);
-      svg += `<line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="var(--border)" stroke-dasharray="3,3" />`;
-      svg += `<text x="${pad.left - 8}" y="${(yOf(val) + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="10.5" font-family="var(--font-mono)">${esc(money(val))}</text>`;
+      svg += `<line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="var(--border)" stroke-dasharray="${k === 0 ? '' : '4,4'}" />`;
+      svg += `<text x="${pad.left - 8}" y="${(yOf(val) + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="${tickFs}" font-family="var(--font-mono)">${esc(money(val))}</text>`;
     }
-    const tickStep = maxM <= 12 ? 3 : maxM <= 36 ? 6 : maxM <= 84 ? 12 : 24;
-    for (let m = 0; m <= maxM; m += tickStep) {
+    const baseStep = maxM <= 12 ? 3 : maxM <= 36 ? 6 : maxM <= 84 ? 12 : 24;
+    const tickStep = isNarrow && maxM / baseStep > 5 ? baseStep * 2 : baseStep;
+    const xTicks = [];
+    for (let m = 0; m <= maxM; m += tickStep) xTicks.push(m);
+    if (xTicks[xTicks.length - 1] !== maxM && maxM - xTicks[xTicks.length - 1] >= tickStep * 0.45) {
+      xTicks.push(maxM);
+    }
+    xTicks.forEach((m, i) => {
       const label = m === 0 ? 'Start' : m % 12 === 0 ? `${m / 12}Y` : `${m}M`;
-      svg += `<text x="${xOf(m).toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="var(--text-muted)" font-size="10.5" font-family="var(--font-mono)">${label}</text>`;
-    }
+      const anchor = i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle';
+      svg += `<text x="${xOf(m).toFixed(1)}" y="${H - 8}" text-anchor="${anchor}" fill="var(--text-muted)" font-size="${tickFs}" font-family="var(--font-mono)">${label}</text>`;
+    });
 
     const upper = path.map((p) => `${xOf(p.month).toFixed(1)},${yOf(p.p90).toFixed(1)}`);
     const lower = path.slice().reverse().map((p) => `${xOf(p.month).toFixed(1)},${yOf(p.p10).toFixed(1)}`);
-    svg += `<polygon points="${upper.concat(lower).join(' ')}" fill="var(--accent)" fill-opacity="0.12" />`;
+    svg += `<polygon points="${upper.concat(lower).join(' ')}" fill="var(--accent)" fill-opacity="0.14" />`;
     const line = (key) =>
       path.map((p, i) => `${i === 0 ? 'M' : 'L'}${xOf(p.month).toFixed(1)},${yOf(p[key]).toFixed(1)}`).join(' ');
-    svg += `<path d="${line('invested')}" fill="none" stroke="var(--text-muted)" stroke-width="1.6" stroke-dasharray="5,4" />`;
-    svg += `<path d="${line('median')}" fill="none" stroke="var(--accent)" stroke-width="2.3" stroke-linejoin="round" />`;
+    svg += `<path d="${line('invested')}" fill="none" stroke="var(--text-muted)" stroke-width="1.6" stroke-dasharray="6,4" />`;
+    svg += `<path d="${line('median')}" fill="none" stroke="var(--accent)" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" />`;
 
     const last = path[path.length - 1];
     container.innerHTML = `
