@@ -74,7 +74,7 @@
   // Public Cloudflare R2 custom domain (used as fallback if hosted purely statically without Pages Functions)
   const PUBLIC_R2_BASE = 'https://storage.chakrabortty.in';
 
-  const ALLOC_COLORS = ['#1D4ED8', '#18181B', '#0F766E', '#B45309', '#52525B'];
+  const ALLOC_COLORS = ['var(--alloc-1)', 'var(--alloc-2)', 'var(--alloc-3)', 'var(--alloc-4)', 'var(--alloc-5)'];
   const ALL_CATEGORIES_ID = '__ALL__';
 
   const STATE = {
@@ -1859,6 +1859,8 @@
     const setStatus = (msg) => {
       const b = $('provenanceText');
       if (b) b.textContent = msg;
+      const s = $('provenanceSummary');
+      if (s) s.textContent = msg;
     };
 
     // 1. Cloudflare Pages Function / Local Server R2 endpoint (generous timeout for ~1 MB JSON on slower links)
@@ -2092,8 +2094,8 @@
     $('gdAmount').classList.toggle('hidden', isTargetMode);
     $('gdTargetCorpus').classList.toggle('hidden', !isTargetMode);
     $('gdAmountLabel').textContent = isTargetMode
-      ? '02 · TARGET POST-TAX CORPUS (₹)'
-      : '02 · INVESTMENT SCHEDULE & AMOUNT (₹)';
+      ? 'Target post-tax corpus'
+      : 'Investment';
     $('gdAmountHelp').textContent = isTargetMode
       ? 'Solves the starting Monthly SIP (or Lump Sum) needed to reach your target post-tax corpus across Unlucky, Typical, and Strong markets.'
       : 'Computes exact ₹ allocation split, optional annual SIP step-up, and post-tax outcome range.';
@@ -2155,6 +2157,10 @@
     const horizonText = years < 1 ? `${Math.round(years * 12)} Months` : `${years} ${years === 1 ? 'Year' : 'Years'}`;
     $('gdYearsLabel').textContent = horizonText;
 
+    // Keep range track fill aligned linearly with thumb (0.5 .. 12)
+    const sliderPct = Math.max(0, Math.min(100, ((years - 0.5) / 11.5) * 100));
+    $('gdYears').style.setProperty('--range-pct', `${sliderPct.toFixed(2)}%`);
+
     // Sync active pill highlight
     document.querySelectorAll('#gdHorizonPills .pill-btn').forEach((btn) => {
       const v = parseFloat(btn.dataset.years);
@@ -2183,18 +2189,20 @@
       .join('');
 
     const unitLabel = mode === 'sip' ? (stepUpPct > 0 ? `/mo yr 1 (+${stepUpPct}%/yr)` : '/mo') : ' lump sum';
-    $('gdAllocLegend').innerHTML = rec.recommendedCategories
-      .map(
-        (c, i) => `
-        <div class="alloc-chip">
-          <span class="legend-dot" style="background:${ALLOC_COLORS[i % ALLOC_COLORS.length]}"></span>
-          <strong>${esc(c.category)}</strong>
-          <span class="mono">${c.weightPct}%</span>
-          <span class="card-sub">(${fmtInr(c.allocatedAmountInr)}${unitLabel})</span>
-        </div>
-      `
+    $('gdAllocLegend').replaceChildren(
+      ...rec.recommendedCategories.map((c, i) =>
+        el('div', { class: 'alloc-chip' }, [
+          el('div', { class: 'alloc-chip-head' }, [
+            el('span', { class: 'legend-dot', style: { background: ALLOC_COLORS[i % ALLOC_COLORS.length] } }),
+            el('strong', null, c.category),
+          ]),
+          el('div', { class: 'alloc-chip-vals' }, [
+            el('span', { class: 'alloc-pct mono' }, `${c.weightPct}%`),
+            el('span', { class: 'card-sub alloc-amt' }, `${fmtInr(c.allocatedAmountInr)}${unitLabel}`),
+          ]),
+        ])
       )
-      .join('');
+    );
 
     // Realistic Post-Tax Rupee Projection Range
     const proj = rec.projection;
@@ -4472,6 +4480,18 @@
         $('btnMobileMenu').setAttribute('aria-expanded', next ? 'true' : 'false');
       });
     }
+    if ($('btnMobileImport')) {
+      $('btnMobileImport').addEventListener('click', () => {
+        closeMobileNav();
+        if ($('btnOpenImport')) $('btnOpenImport').click();
+      });
+    }
+    if ($('btnMobileExport')) {
+      $('btnMobileExport').addEventListener('click', () => {
+        closeMobileNav();
+        exportReport();
+      });
+    }
 
     if ($('btnFooterChangelog')) {
       $('btnFooterChangelog').addEventListener('click', () => {
@@ -4499,7 +4519,18 @@
       : `OFFLINE PLACEHOLDER SAMPLE · MONTHLY NAVS THROUGH ${fmtMonthYear(meta.endDate).toUpperCase()}`;
 
     const banner = $('provenanceBanner');
-    if (isLive) banner.classList.add('is-live');
+    banner.classList.toggle('is-live', isLive);
+    banner.classList.toggle('is-sample', !isLive);
+    const summaryEl = $('provenanceSummary');
+    if (summaryEl) {
+      const dateStr = meta.latestNavDate || meta.generatedAt || fmtMonthYear(meta.endDate);
+      const compactLabel = isLive ? 'AMFI data' : 'Offline sample';
+      summaryEl.replaceChildren(
+        el('strong', null, compactLabel),
+        ` · ${meta.schemeCount} schemes · `,
+        isLive ? `NAVs as of ${dateStr}${partialTag}` : `NAVs through ${fmtMonthYear(meta.endDate)}`
+      );
+    }
     const metaCounts = [];
     if (Number.isFinite(meta.terVerifiedCount) && meta.terVerifiedCount > 0) {
       metaCounts.push(`Verified TER: ${meta.terVerifiedCount}/${meta.schemeCount}`);
@@ -4914,6 +4945,15 @@
       console.error(err);
       const badge = $('dataModeBadge');
       if (badge) badge.textContent = 'DATASET LOAD FAILED';
+      const banner = $('provenanceBanner');
+      if (banner) {
+        banner.classList.remove('is-live', 'is-sample');
+        banner.classList.add('is-error');
+      }
+      const details = $('provenanceDetails');
+      if (details) details.open = true;
+      const summary = $('provenanceSummary');
+      if (summary) summary.textContent = 'Dataset load failed — see details below';
       const b = $('provenanceText');
       if (b) {
         const retryBtn = el('button', {
