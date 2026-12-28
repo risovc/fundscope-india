@@ -1,0 +1,90 @@
+name: On-Demand Stock Research (7-Workflow Gemini -> R2)
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: 'Job ID for live R2 status polling (auto-generated when run manually)'
+        required: false
+        default: ''
+        type: string
+      slug:
+        description: 'Company slug (e.g. titan-nse, infosys-nse, aapl-us)'
+        required: true
+        type: string
+      company_name:
+        description: 'Company name (e.g. Titan Company Limited)'
+        required: true
+        type: string
+      ticker:
+        description: 'Ticker symbol (e.g. TITAN.NS, AAPL)'
+        required: true
+        type: string
+      exchange:
+        description: 'Primary exchange (NSE, BSE, US, GLOBAL)'
+        required: false
+        default: 'NSE'
+        type: string
+      accounting_mode:
+        description: 'Accounting mode'
+        required: false
+        default: 'corporate'
+        type: choice
+        options:
+          - corporate
+          - bank_nbfc
+          - insurance
+          - reit
+      seed_local_titan:
+        description: 'Seed bundled Titan dossier into R2 instead of calling Gemini'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: fundscope-stock-research
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  stock-research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Run 7-Workflow Equity Research -> Cloudflare R2
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME || 'fundscope-data' }}
+          IN_JOB_ID: ${{ github.event.inputs.job_id }}
+          IN_SLUG: ${{ github.event.inputs.slug }}
+          IN_COMPANY: ${{ github.event.inputs.company_name }}
+          IN_TICKER: ${{ github.event.inputs.ticker }}
+          IN_EXCHANGE: ${{ github.event.inputs.exchange || 'NSE' }}
+          IN_MODE: ${{ github.event.inputs.accounting_mode || 'corporate' }}
+          IN_SEED: ${{ github.event.inputs.seed_local_titan }}
+        run: |
+          if [ "$IN_SEED" = "true" ]; then
+            python3 scripts/stock_research/run_pipeline.py --seed-bundle data/stocks/titan-nse/bundle.json
+            exit 0
+          fi
+          python3 scripts/stock_research/run_pipeline.py \
+            --job-id "$IN_JOB_ID" \
+            --slug "$IN_SLUG" \
+            --company-name "$IN_COMPANY" \
+            --ticker "$IN_TICKER" \
+            --exchange "$IN_EXCHANGE" \
+            --accounting-mode "$IN_MODE"
