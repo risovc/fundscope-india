@@ -180,7 +180,15 @@ def upsert_r2_index(r2: R2Client, bundle: dict[str, Any]) -> None:
     w6 = bundle.get("wf6") or {}
     price_obj = w1.get("price_at_research") or {}
     price_val = price_obj.get("value")
-    price_disp = f"{price_obj.get('currency', '')} {price_val:,.1f}".strip() if isinstance(price_val, (int, float)) else "—"
+    cur_sym = price_obj.get("currency", "")
+    price_disp = f"{cur_sym} {price_val:,.1f}".strip() if isinstance(price_val, (int, float)) else "—"
+    tp = w6.get("target_price_0_3y") or {}
+    tp_base = tp.get("base_target")
+    tp_cur = tp.get("currency") or cur_sym
+    if isinstance(tp_base, (int, float)):
+        tp_disp = f"{tp_cur} {int(round(tp_base)):,}" if abs(tp_base) >= 1000 else f"{tp_cur} {tp_base:,.1f}"
+    else:
+        tp_disp = ""
 
     entry = {
         "slug": slug,
@@ -198,6 +206,8 @@ def upsert_r2_index(r2: R2Client, bundle: dict[str, Any]) -> None:
         "data_confidence": w6.get("data_confidence") or "Partial",
         "market_cap_display": (w1.get("market_cap") or {}).get("display") or "—",
         "price_display": price_disp,
+        "target_price_display": tp_disp.strip(),
+        "target_upside_pct": tp.get("base_upside_pct"),
         "executive_verdict": w6.get("executive_verdict") or "",
     }
 
@@ -235,7 +245,7 @@ def run_7_workflows(
 
     try:
         # ---------- WF1: Company Identification ----------
-        tracker.update("01", "running", "WF1: Gathering company profile, valuation & baseline metrics...")
+        tracker.update("01", "running", "WF1: Gathering company profile, 5Y valuation history & baseline metrics...")
         raw_india_cons = {}
         raw_india_stand = {}
         raw_sec = {}
@@ -246,11 +256,27 @@ def run_7_workflows(
         elif is_us:
             raw_sec = fetch_data.sec_edgar_financials(ticker)
 
+        valuation_history = fetch_data.fetch_historical_valuation(
+            ticker,
+            exchange=exchange,
+            accounting_mode=accounting_mode,
+            sec_data=raw_sec if is_us else None,
+        )
+        hist_summary_for_prompt = {
+            "available": valuation_history.get("available"),
+            "source": valuation_history.get("source"),
+            "primary_multiple_name": valuation_history.get("primary_multiple_name"),
+            "live_quote": valuation_history.get("live_quote"),
+            "price_metrics": valuation_history.get("price_metrics"),
+            "multiple_bands": valuation_history.get("multiple_bands"),
+            "growth_history": valuation_history.get("growth_history"),
+        }
+
         wf1_prompt = f"""Execute Workflow 1 (Company Identification) for:
 Company: {company_name} | Ticker: {ticker} | Exchange: {exchange} | Accounting Mode: {accounting_mode} | Date: {today}
 
-Pre-fetched structured public data (if available):
-{json.dumps(raw_india_cons.get('top_ratios') if is_india else {'sec_entity': raw_sec.get('entity_name'), 'cik': raw_sec.get('cik')}, ensure_ascii=False)}
+Pre-fetched structured public data (use exact verified price & 5Y medians from here when present):
+{json.dumps({'india_top_ratios': raw_india_cons.get('top_ratios') if is_india else None, 'sec_entity': raw_sec.get('entity_name') if is_us else None, 'historical_valuation': hist_summary_for_prompt}, ensure_ascii=False)[:6000]}
 
 Return ONLY valid JSON matching this exact schema:
 {{
@@ -285,6 +311,25 @@ Return ONLY valid JSON matching this exact schema:
         wf1.setdefault("schema_version", "1.0")
         wf1["as_of_date"] = today
         wf1["slug"] = slug
+        # Backfill exact verified live price & 5Y medians if available
+        pm = valuation_history.get("price_metrics") or {}
+        mb = valuation_history.get("multiple_bands") or {}
+        if pm.get("current_price"):
+            p_obj = wf1.get("price_at_research") if isinstance(wf1.get("price_at_research"), dict) else {}
+            p_obj["value"] = pm["current_price"]
+            p_obj.setdefault("currency", wf1.get("reporting_currency") or ("INR" if is_india else "USD"))
+            p_obj["date"] = pm.get("price_date") or today
+            wf1["price_at_research"] = p_obj
+        val_snap = wf1.get("valuation_snapshot") if isinstance(wf1.get("valuation_snapshot"), dict) else {}
+        if (mb.get("pe") or {}).get("current") and val_snap.get("pe_ttm") is None:
+            val_snap["pe_ttm"] = mb["pe"]["current"]
+        if (mb.get("pe") or {}).get("median_5y"):
+            val_snap["pe_5y_median"] = mb["pe"]["median_5y"]
+        if (mb.get("pb") or {}).get("current") and val_snap.get("pb") is None:
+            val_snap["pb"] = mb["pb"]["current"]
+        if (mb.get("ev_ebitda") or {}).get("current") and val_snap.get("ev_ebitda") is None:
+            val_snap["ev_ebitda"] = mb["ev_ebitda"]["current"]
+        wf1["valuation_snapshot"] = val_snap
         if wf1_src and not wf1.get("sources"):
             wf1["sources"] = [{"title": s["title"], "url": s["url"], "tier": 3, "accessed": today} for s in wf1_src[:4]]
         tracker.update("01", "done", "WF1 complete.")
@@ -496,9 +541,17 @@ Return ONLY valid JSON:
             (tdir / "05-forensic.json").write_text(json.dumps(wf5, indent=2), encoding="utf-8")
             tracker.update("05", "done", "WF5 forensic deep dive complete.")
 
-            # ---------- WF6: 0-3 Year Investment Grade ----------
-            tracker.update("06", "running", "WF6: Calculating 0–3 year weighted 1–10 investment grade & enforcing caps...")
-            wf6_prompt = f"""Execute Workflow 6 (Investment Grade 1–10 over strictly 0–3 year horizon) for {wf1.get('company_name')} ({wf1.get('ticker')}).
+            # ---------- WF6: 0-3 Year Investment Grade & Target Price Bridge ----------
+            tracker.update("06", "running", "WF6: Calculating 0–3 year investment grade, target price bridge & guardrails...")
+            eff_mode = wf4.get("accounting_mode") or accounting_mode
+            if eff_mode in {"bank_nbfc", "insurance"}:
+                val_guidance = "Use Forward Book Value per Share (BVPS) × Exit P/B multiple (anchored to 5Y P/B p25/median/p75 and historical BVPS CAGR)."
+            elif eff_mode == "reit":
+                val_guidance = "Use Forward NDCF/FFO per Unit ÷ Exit Distribution Yield %."
+            else:
+                val_guidance = "Use Forward Normalized EPS × Exit P/E multiple (normalize out one-offs; if net income is negative/cyclical, use EV/EBITDA or Sales/Share × P/S). Anchor exit multiples to 5Y P/E p25 (Bear), blended toward 5Y median (Base, never assuming aggressive multiple inflation above 5Y median), and 5Y median–p75 (Bull)."
+
+            wf6_prompt = f"""Execute Workflow 6 (Investment Grade 1–10 AND 0–3 Year Target Price Valuation Bridge) for {wf1.get('company_name')} ({wf1.get('ticker')}).
 Weights (fixed):
 - financial_health: 25%
 - forensic_quality: 25%
@@ -506,8 +559,13 @@ Weights (fixed):
 - business_peer_position: 15%
 - sentiment_catalysts: 15%
 
+Valuation Bridge Guidance ({eff_mode}):
+{val_guidance}
+Keep 3-year growth assumptions realistic relative to the verified 3Y/5Y historical EPS/Revenue/BVPS CAGRs below. Python will deterministically compute exact Year-3 metrics, target prices, CAGRs, and grade-consistency guardrails from your inputs.
+
 Inputs summary:
 WF1 Valuation & Profile: {json.dumps({'price': wf1.get('price_at_research'), 'mcap': wf1.get('market_cap'), 'val': wf1.get('valuation_snapshot'), 'conf': wf1.get('data_confidence')}, ensure_ascii=False)}
+Verified 5-Year Historical Valuation & Risk Anchor: {json.dumps(hist_summary_for_prompt, ensure_ascii=False)}
 WF2 Positioning: {wf2.get('positioning_summary')}
 WF3 3M Sentiment: {wf3.get('overall_sentiment')} — {wf3.get('sentiment_summary')}
 WF4 Summary: {json.dumps({'pos': wf4.get('positive_points'), 'neg': wf4.get('negative_points'), 'conf': wf4.get('data_confidence')}, ensure_ascii=False)}
@@ -528,6 +586,18 @@ Return ONLY valid JSON:
     "business_peer_position": {{"score": 7.0, "weight": 0.15, "rationale": "..."}},
     "sentiment_catalysts": {{"score": 6.5, "weight": 0.15, "rationale": "..."}}
   }},
+  "target_price_0_3y": {{
+    "method": "Forward Normalized EPS × Exit P/E (Corporate) OR Forward BVPS × Exit P/B",
+    "metric_name": "Normalized EPS or BVPS or NDCF/Unit",
+    "multiple_name": "P/E or P/B or Exit Yield %",
+    "starting_metric_normalized": 50.0,
+    "normalization_note": "1 sentence noting any one-offs excluded (or 'Based on reported TTM metric').",
+    "scenarios": {{
+      "bear": {{"growth_cagr_3y_pct": 8.0, "exit_multiple": 18.0, "assumption": "1 concise sentence"}},
+      "base": {{"growth_cagr_3y_pct": 14.0, "exit_multiple": 22.0, "assumption": "1 concise sentence"}},
+      "bull": {{"growth_cagr_3y_pct": 19.0, "exit_multiple": 26.0, "assumption": "1 concise sentence"}}
+    }}
+  }},
   "executive_verdict": "2-4 sentence verdict framed strictly for a 0-3 year horizon.",
   "bull_case": ["3-4 concrete points"],
   "bear_case": ["3-4 concrete points"],
@@ -540,14 +610,20 @@ Return ONLY valid JSON:
             (tdir / "06-investment-grade.json").write_text(json.dumps(wf6, indent=2), encoding="utf-8")
             compute_ratios.compute_wf6_score(tdir)
             wf6 = json.loads((tdir / "06-investment-grade.json").read_text(encoding="utf-8"))
-            tracker.update("06", "done", f"WF6 complete: {wf6.get('final_score')}/10 — {wf6.get('action_band')}.")
+            tp_log = wf6.get("target_price_0_3y") or {}
+            tracker.update(
+                "06",
+                "done",
+                f"WF6 complete: {wf6.get('final_score')}/10 ({wf6.get('action_band')}) · Base Target {tp_log.get('currency', '')} {tp_log.get('base_target', '—')}.",
+            )
 
         # ---------- WF7: Publish Bundle & Update Index in R2 ----------
-        tracker.update("07", "running", "WF7: Publishing consolidated bundle & updating library index in R2...")
+        tracker.update("07", "running", "WF7: Publishing consolidated dossier & updating library index...")
         bundle = {
             "schema_version": "1.0",
             "slug": slug,
             "generated_at": utc_now(),
+            "valuation_history": valuation_history,
             "wf1": wf1,
             "wf2": wf2,
             "wf3": wf3,

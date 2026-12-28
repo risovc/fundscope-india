@@ -2,6 +2,395 @@
   "schema_version": "1.0",
   "slug": "titan-nse",
   "generated_at": "2026-12-28T10:32:00Z",
+  "valuation_history": {
+    "available": true,
+    "source": "screener_5y",
+    "screener_id": 3437,
+    "primary_multiple_name": "P/E",
+    "price_metrics": {
+      "current_price": 4791.9,
+      "price_date": "2026-12-28",
+      "high_52w": 5169.2,
+      "low_52w": 3981.5,
+      "pct_from_52w_high": -7.3,
+      "dma_50": 4722.49,
+      "dma_200": 4540.22,
+      "pct_vs_dma_200": 5.54,
+      "price_cagr_1y_pct": 19.93,
+      "price_cagr_3y_pct": 9.25,
+      "price_cagr_5y_pct": 13.72,
+      "max_drawdown_5y_pct": -28.4,
+      "annualized_volatility_pct": 24.3
+    },
+    "multiple_bands": {
+      "pe": {
+        "current": 59.8,
+        "p10": 71.32,
+        "p25": 76.95,
+        "median_5y": 85.0,
+        "p75": 91.77,
+        "p90": 97.5,
+        "min_5y": 57.1,
+        "max_5y": 131.7,
+        "current_percentile": 2.3,
+        "samples": 262
+      },
+      "pb": {
+        "current": 23.3,
+        "p10": 21.6,
+        "p25": 23.4,
+        "median_5y": 26.4,
+        "p75": 28.8,
+        "p90": 31.2,
+        "min_5y": 18.5,
+        "max_5y": 36.1,
+        "current_percentile": 24.4,
+        "samples": 262
+      },
+      "ev_ebitda": {
+        "current": 38.2,
+        "p10": 44.82,
+        "p25": 48.23,
+        "median_5y": 51.8,
+        "p75": 55.85,
+        "p90": 61.49,
+        "min_5y": 36.6,
+        "max_5y": 79.5,
+        "current_percentile": 2.3,
+        "samples": 262
+      }
+    },
+    "growth_history": {
+      "eps_cagr_3y_pct": 29.06,
+      "eps_cagr_5y_pct": 29.55,
+      "bvps_cagr_3y_pct": 13.72,
+      "bvps_cagr_5y_pct": 16.14,
+      "latest_ttm_eps": 80.08,
+      "latest_bvps": 205.71
+    },
+    "chart_series": [
+      {
+        "d": "2021-12-31",
+        "p": 2522.4,
+        "dma200": 2003.35
+      },
+      {
+        "d": "2022-01-28",
+        "p": 2315.6,
+        "dma200": 2095.63
+      },
+      {
+        "d": "2022-02-25",
+        "p": 2468.45,
+        "dma200": 2161.01
+      },
+      {
+        "d": "2022-03-25",
+        "p": 2523.9,
+        "dma200": 2226.03
+      },
+      {
+        "d": "2022-04-29",
+        "p": 2458.2,
+        "dma200": 2283.0
+      },
+      {
+        "d": "2022-05-27",
+        "p": 2149.2,
+        "dma200": 2262.04
+      },
+      {
+        "d": "2022-06-24",
+        "p": 2045.6,
+        "dma200": 2234.35
+      },
+      {
+        "d": "2022-07-22",
+        "p": 2325.0,
+        "dma200": 2212.3
+      },
+      {
+        "d": "2022-08-19",
+        "p": 2440.6,
+        "dma200": 2245.33
+      },
+      {
+        "d": "2022-09-16",
+        "p": 2611.8,
+        "dma200": 2305.46
+      },
+      {
+        "d": "2022-10-14",
+        "p": 2617.8,
+        "dma200": 2361.56
+      },
+      {
+        "d": "2022-11-18",
+        "p": 2565.8,
+        "dma200": 2426.58
+      },
+      {
+        "d": "2022-12-16",
+        "p": 2482.85,
+        "dma200": 2456.8
+      },
+      {
+        "d": "2023-01-13",
+        "p": 2417.2,
+        "dma200": 2467.51
+      },
+      {
+        "d": "2023-02-10",
+        "p": 2468.5,
+        "dma200": 2455.59
+      },
+      {
+        "d": "2023-03-10",
+        "p": 2375.5,
+        "dma200": 2450.87
+      },
+      {
+        "d": "2023-04-06",
+        "p": 2548.45,
+        "dma200": 2455.95
+      },
+      {
+        "d": "2023-05-05",
+        "p": 2732.9,
+        "dma200": 2483.38
+      },
+      {
+        "d": "2023-06-09",
+        "p": 2876.25,
+        "dma200": 2550.69
+      },
+      {
+        "d": "2023-07-07",
+        "p": 3144.0,
+        "dma200": 2627.71
+      },
+      {
+        "d": "2023-08-04",
+        "p": 2904.4,
+        "dma200": 2696.18
+      },
+      {
+        "d": "2023-09-01",
+        "p": 3116.8,
+        "dma200": 2755.75
+      },
+      {
+        "d": "2023-09-29",
+        "p": 3148.8,
+        "dma200": 2836.94
+      },
+      {
+        "d": "2023-10-27",
+        "p": 3120.7,
+        "dma200": 2903.42
+      },
+      {
+        "d": "2023-11-24",
+        "p": 3396.95,
+        "dma200": 2974.6
+      },
+      {
+        "d": "2023-12-29",
+        "p": 3675.45,
+        "dma200": 3100.19
+      },
+      {
+        "d": "2024-01-25",
+        "p": 3770.2,
+        "dma200": 3211.18
+      },
+      {
+        "d": "2024-02-23",
+        "p": 3691.95,
+        "dma200": 3288.45
+      },
+      {
+        "d": "2024-03-22",
+        "p": 3706.7,
+        "dma200": 3359.16
+      },
+      {
+        "d": "2024-04-19",
+        "p": 3563.05,
+        "dma200": 3408.17
+      },
+      {
+        "d": "2024-05-18",
+        "p": 3362.55,
+        "dma200": 3410.02
+      },
+      {
+        "d": "2024-06-14",
+        "p": 3530.05,
+        "dma200": 3404.21
+      },
+      {
+        "d": "2024-07-19",
+        "p": 3259.0,
+        "dma200": 3388.83
+      },
+      {
+        "d": "2024-08-16",
+        "p": 3444.75,
+        "dma200": 3390.45
+      },
+      {
+        "d": "2024-09-13",
+        "p": 3767.0,
+        "dma200": 3432.63
+      },
+      {
+        "d": "2024-10-11",
+        "p": 3474.4,
+        "dma200": 3476.78
+      },
+      {
+        "d": "2024-11-08",
+        "p": 3186.25,
+        "dma200": 3445.67
+      },
+      {
+        "d": "2024-12-06",
+        "p": 3470.1,
+        "dma200": 3418.32
+      },
+      {
+        "d": "2025-01-03",
+        "p": 3451.65,
+        "dma200": 3412.09
+      },
+      {
+        "d": "2025-02-07",
+        "p": 3424.8,
+        "dma200": 3414.16
+      },
+      {
+        "d": "2025-03-07",
+        "p": 3079.35,
+        "dma200": 3373.14
+      },
+      {
+        "d": "2025-04-04",
+        "p": 3076.2,
+        "dma200": 3323.36
+      },
+      {
+        "d": "2025-05-02",
+        "p": 3341.0,
+        "dma200": 3319.32
+      },
+      {
+        "d": "2025-05-30",
+        "p": 3555.0,
+        "dma200": 3358.62
+      },
+      {
+        "d": "2025-06-27",
+        "p": 3666.2,
+        "dma200": 3388.78
+      },
+      {
+        "d": "2025-07-25",
+        "p": 3462.8,
+        "dma200": 3409.73
+      },
+      {
+        "d": "2025-08-29",
+        "p": 3628.8,
+        "dma200": 3427.48
+      },
+      {
+        "d": "2025-09-26",
+        "p": 3327.3,
+        "dma200": 3448.34
+      },
+      {
+        "d": "2025-10-24",
+        "p": 3714.9,
+        "dma200": 3467.12
+      },
+      {
+        "d": "2025-11-21",
+        "p": 3904.2,
+        "dma200": 3527.18
+      },
+      {
+        "d": "2025-12-19",
+        "p": 3930.1,
+        "dma200": 3589.33
+      },
+      {
+        "d": "2026-01-16",
+        "p": 4196.9,
+        "dma200": 3673.28
+      },
+      {
+        "d": "2026-02-13",
+        "p": 4179.2,
+        "dma200": 3750.0
+      },
+      {
+        "d": "2026-03-20",
+        "p": 4106.6,
+        "dma200": 3845.58
+      },
+      {
+        "d": "2026-04-17",
+        "p": 4525.9,
+        "dma200": 3904.63
+      },
+      {
+        "d": "2026-05-15",
+        "p": 4169.1,
+        "dma200": 3979.83
+      },
+      {
+        "d": "2026-06-12",
+        "p": 4184.0,
+        "dma200": 4003.85
+      },
+      {
+        "d": "2026-07-10",
+        "p": 4584.4,
+        "dma200": 4076.29
+      },
+      {
+        "d": "2026-08-07",
+        "p": 4941.0,
+        "dma200": 4203.34
+      },
+      {
+        "d": "2026-09-04",
+        "p": 5020.0,
+        "dma200": 4362.76
+      },
+      {
+        "d": "2026-10-09",
+        "p": 4410.0,
+        "dma200": 4443.65
+      },
+      {
+        "d": "2026-11-08",
+        "p": 4990.5,
+        "dma200": 4457.2
+      },
+      {
+        "d": "2026-12-04",
+        "p": 4575.0,
+        "dma200": 4503.65
+      },
+      {
+        "d": "2026-12-28",
+        "p": 4791.9,
+        "dma200": 4540.22
+      }
+    ]
+  },
   "wf1": {
     "schema_version": "1.0",
     "as_of_date": "2026-12-28",
@@ -31,7 +420,7 @@
     "industry": "Jewellery, Watches & Lifestyle Retail",
     "business_summary": "India's largest organized lifestyle and jewellery retailer (Tata Group & TIDCO joint venture). Flagship brands span Jewellery (Tanishq, Mia, Zoya, CaratLane, plus Damas in GCC), Watches & Wearables (Titan, Fastrack, Sonata, Xylys), EyeCare (Titan Eye+), Fragrances/Accessories (Skinn, Fastrack), Indian Dress Wear (Taneira), and Precision Engineering (TEAL).",
     "price_at_research": {
-      "value": 4782.0,
+      "value": 4791.9,
       "currency": "INR",
       "date": "2026-12-28"
     },
@@ -50,11 +439,11 @@
     },
     "profit_margin_pct": 5.79,
     "valuation_snapshot": {
-      "pe_ttm": 59.7,
-      "pb": 23.2,
-      "ev_ebitda": 38.6,
+      "pe_ttm": 59.8,
+      "pb": 23.3,
+      "ev_ebitda": 38.2,
       "dividend_yield_pct": 0.31,
-      "pe_5y_median": 81.7
+      "pe_5y_median": 85.0
     },
     "data_confidence": "High",
     "sources": [
@@ -1138,7 +1527,7 @@
     "ticker": "TITAN.NS",
     "horizon": "0-3 years",
     "price_at_research": {
-      "value": 4782.0,
+      "value": 4791.9,
       "currency": "INR",
       "date": "2026-12-28"
     },
@@ -1221,6 +1610,53 @@
     "caps_applied": [],
     "final_score": 6.7,
     "action_band": "Accumulate (6-7)",
-    "data_confidence": "High"
+    "data_confidence": "High",
+    "target_price_0_3y": {
+      "currency": "INR",
+      "current_price": 4792.0,
+      "method": "Forward Normalized EPS × Exit P/E (Corporate)",
+      "metric_name": "Normalized EPS",
+      "multiple_name": "P/E",
+      "starting_metric_normalized": 66.0,
+      "normalization_note": "Excludes Q2 FY27 one-offs (₹536 Cr customs-duty gain & ₹671 Cr Damas put-option credit) from reported ₹80.1 TTM EPS.",
+      "scenarios": {
+        "bear": {
+          "growth_cagr_3y_pct": 10.0,
+          "projected_metric_y3": 87.85,
+          "exit_multiple": 48.0,
+          "raw_target_price": 4217.0,
+          "target_price": 4217.0,
+          "assumption": "Gold volatility & Kalyan/Malabar competition compress normalized jewellery EBIT margin below 10.5%, de-rating P/E well below 5Y p25 (77x).",
+          "upside_pct": -12.0,
+          "implied_3y_cagr_pct": -4.2
+        },
+        "base": {
+          "growth_cagr_3y_pct": 15.0,
+          "projected_metric_y3": 100.38,
+          "exit_multiple": 58.0,
+          "raw_target_price": 5822.0,
+          "target_price": 5822.0,
+          "assumption": "Steady Tanishq/CaratLane formalization + Watches/TEAL growth compound normalized EPS at ~15%, with P/E moderating near 58x (below 5Y median 85x).",
+          "upside_pct": 21.5,
+          "implied_3y_cagr_pct": 6.7
+        },
+        "bull": {
+          "growth_cagr_3y_pct": 19.0,
+          "projected_metric_y3": 111.22,
+          "exit_multiple": 66.0,
+          "raw_target_price": 7341.0,
+          "target_price": 7341.0,
+          "assumption": "Studded mix reaches 35%+, Damas GCC turns profitable, and Q3 festive unwind cuts working-capital debt, re-rating P/E toward 66x.",
+          "upside_pct": 53.2,
+          "implied_3y_cagr_pct": 15.3
+        }
+      },
+      "raw_base_target": 5822.0,
+      "base_target": 5822.0,
+      "base_upside_pct": 21.5,
+      "base_implied_3y_cagr_pct": 6.7,
+      "risk_reward_ratio": 4.43,
+      "guardrail_notes": []
+    }
   }
 }

@@ -47,6 +47,44 @@
     return typeof v === 'number' ? `${v.toFixed(1)}%` : esc(v);
   }
 
+  function currencySymbol(cur) {
+    const c = String(cur || '').trim().toUpperCase();
+    if (c === 'INR' || c === '₹') return '₹';
+    if (c === 'USD' || c === '$') return '$';
+    if (c === 'EUR' || c === '€') return '€';
+    if (c === 'GBP' || c === '£') return '£';
+    return c ? `${c} ` : '';
+  }
+
+  function fmtPrice(v, cur, forceDecimals) {
+    if (v === null || v === undefined || typeof v === 'boolean' || !Number.isFinite(Number(v))) return '—';
+    const n = Number(v);
+    const c = String(cur || '').trim().toUpperCase();
+    const locale = c === 'INR' ? 'en-IN' : 'en-US';
+    const maxFrac = forceDecimals !== undefined ? forceDecimals : (Math.abs(n) >= 1000 ? (Number.isInteger(n) ? 0 : 1) : (Math.abs(n) >= 50 ? 1 : 2));
+    return `${currencySymbol(cur)}${n.toLocaleString(locale, { maximumFractionDigits: maxFrac })}`;
+  }
+
+  function fmtSignedPct(v) {
+    if (v === null || v === undefined || typeof v === 'boolean' || !Number.isFinite(Number(v))) return '—';
+    const n = Number(v);
+    return `${n > 0 ? '+' : ''}${n.toFixed(1)}%`;
+  }
+
+  function signedClass(v) {
+    if (v === null || v === undefined || typeof v === 'boolean' || !Number.isFinite(Number(v))) return 'stocks-muted';
+    const n = Number(v);
+    return n > 0.05 ? 'tp-positive' : n < -0.05 ? 'tp-negative' : 'stocks-muted';
+  }
+
+  function ordinalPct(p) {
+    if (p === null || p === undefined || !Number.isFinite(Number(p))) return '—';
+    const n = Math.round(Number(p));
+    const mod100 = n % 100;
+    const suf = (mod100 >= 11 && mod100 <= 13) ? 'th' : (n % 10 === 1 ? 'st' : n % 10 === 2 ? 'nd' : n % 10 === 3 ? 'rd' : 'th');
+    return `${n}${suf} %ile`;
+  }
+
   function bandClasses(band) {
     const b = String(band || '').toLowerCase();
     if (b.includes('high')) return { tile: 'band-green', badge: 'stocks-badge-green' };
@@ -110,8 +148,8 @@
   function mountTurnstile(siteKey) {
     if (!siteKey) {
       $('turnstileHint').textContent = state.config.liveEnabled
-        ? 'Turnstile not configured yet (set TURNSTILE_SITE_KEY & TURNSTILE_SECRET_KEY in Cloudflare Pages).'
-        : 'Browse cached dossiers below. Configure TURNSTILE_SITE_KEY + GH_DISPATCH_TOKEN + GEMINI_API_KEY to enable live runs.';
+        ? 'Human verification widget not configured.'
+        : 'Browse published dossiers below. Live on-demand runs require backend configuration.';
       return;
     }
     $('turnstileHint').textContent = '';
@@ -186,12 +224,16 @@
     else list.sort((a, b) => String(a.company_name || '').localeCompare(String(b.company_name || '')));
 
     if (!list.length) {
-      tbody.innerHTML = '<tr><td colspan="7" class="stocks-muted">No matching company dossiers yet.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="8" class="stocks-muted">No matching company dossiers yet.</td></tr>';
       return;
     }
 
     tbody.innerHTML = list.map((r) => {
       const bc = bandClasses(r.action_band);
+      const hasTarget = Boolean(r.target_price_display);
+      const tpCell = hasTarget
+        ? `<strong>${esc(r.target_price_display)}</strong>${r.target_upside_pct != null ? `<div class="stocks-mono ${signedClass(r.target_upside_pct)}">${fmtSignedPct(r.target_upside_pct)}</div>` : ''}`
+        : '<span class="stocks-muted">—</span>';
       return `
         <tr>
           <td>
@@ -201,6 +243,7 @@
           <td class="stocks-mono">${esc(r.exchange)}</td>
           <td>${esc(r.sector)}</td>
           <td class="num"><strong>${r.final_score != null ? `${r.final_score} / 10` : '—'}</strong></td>
+          <td class="num">${tpCell}</td>
           <td><span class="stocks-badge ${bc.badge}">${esc(r.action_band)}</span>${r.hard_veto ? ' <span class="stocks-badge stocks-badge-red">VETO</span>' : ''}</td>
           <td>${sentBadge(r.sentiment_3m)}</td>
           <td class="num stocks-muted">${esc(r.as_of_date)}</td>
@@ -336,7 +379,7 @@
           clearInterval(state.pollTimer);
           $('jobStatusBadge').className = 'stocks-badge stocks-badge-red';
           $('jobStatusBadge').textContent = 'FAILED';
-          showLauncherMsg(job.error || 'Workflow execution failed. Check GitHub Actions logs.', 'error');
+          showLauncherMsg(job.error || 'Workflow execution failed. Please try again shortly.', 'error');
         } else {
           $('jobStatusBadge').textContent = st.toUpperCase();
         }
@@ -377,7 +420,7 @@
         return;
       }
       if (data.status === 'cached' && data.slug) {
-        showLauncherMsg(`Fresh research dossier already exists in R2 (${data.as_of_date}). Opening immediately!`, 'info');
+        showLauncherMsg(`Fresh research dossier already exists (${data.as_of_date}). Opening immediately!`, 'info');
         await openDossier(data.slug, true);
         return;
       }
@@ -387,7 +430,7 @@
       }
       startJobPolling(data.job_id, data.slug, payload.company_name);
     } catch (err) {
-      showLauncherMsg('Unable to reach /api/stocks-run. Ensure Cloudflare Pages Functions are deployed.', 'error');
+      showLauncherMsg('Unable to reach the research service right now. Please try again.', 'error');
     } finally {
       btn.textContent = 'Run 7-Workflow Research →';
       updateRunButtonState();
@@ -417,6 +460,348 @@
     `;
   }
 
+  function renderPriceTrajectorySvg(vh, tp, currency) {
+    const series = (vh && Array.isArray(vh.chart_series)) ? vh.chart_series.filter((pt) => pt && typeof pt.p === 'number' && pt.p > 0) : [];
+    const sc = (tp && tp.scenarios) || {};
+    const curPrice = (tp && tp.current_price) || ((vh && vh.price_metrics) ? vh.price_metrics.current_price : null) || (series.length ? series[series.length - 1].p : null);
+    const bearP = (sc.bear || {}).target_price;
+    const baseP = (sc.base || {}).target_price;
+    const bullP = (sc.bull || {}).target_price;
+    if (!curPrice) return '';
+
+    // Compact horizontal range fallback when 5Y historical price series is unavailable
+    if (series.length < 4) {
+      if (bearP == null || baseP == null || bullP == null) return '';
+      const vals = [bearP, curPrice, baseP, bullP];
+      const lo = Math.min(...vals) * 0.92;
+      const hi = Math.max(...vals) * 1.08;
+      const pct = (v) => Math.max(2, Math.min(98, ((v - lo) / Math.max(1, hi - lo)) * 100));
+      return `
+        <div class="tp-chart-box">
+          <div class="tp-chart-head">
+            <div class="stocks-eyebrow" style="margin:0">0–3 YEAR TARGET RANGE (MODEL ESTIMATE)</div>
+            <span class="stocks-mono stocks-muted">Current: ${esc(fmtPrice(curPrice, currency))}</span>
+          </div>
+          <div class="val-band-track" style="margin:14px 0 12px">
+            <div class="val-band-iqr" style="left:${pct(bearP).toFixed(1)}%;width:${Math.max(2, pct(bullP) - pct(bearP)).toFixed(1)}%"></div>
+            <div class="val-band-median" style="left:${pct(curPrice).toFixed(1)}%" title="Current Price"></div>
+            <div class="val-band-current" style="left:${pct(baseP).toFixed(1)}%" title="Base Target"></div>
+          </div>
+          <div class="val-band-ticks">
+            <span>Bear: <strong>${esc(fmtPrice(bearP, currency, 0))}</strong></span>
+            <span>Current: <strong>${esc(fmtPrice(curPrice, currency))}</strong></span>
+            <span>Base Target: <strong style="color:var(--accent)">${esc(fmtPrice(baseP, currency, 0))}</strong></span>
+            <span>Bull: <strong>${esc(fmtPrice(bullP, currency, 0))}</strong></span>
+          </div>
+        </div>
+      `;
+    }
+
+    const W = 760;
+    const H = 248;
+    const padL = 66;
+    const padR = 148;
+    const padT = 20;
+    const padB = 30;
+    const histW = 384;
+    const foreW = W - padL - padR - histW; // 162
+    const xToday = padL + histW;
+    const xEnd = xToday + foreW;
+    const plotH = H - padT - padB;
+
+    const allVals = series.map((pt) => pt.p);
+    series.forEach((pt) => { if (typeof pt.dma200 === 'number' && pt.dma200 > 0) allVals.push(pt.dma200); });
+    [curPrice, bearP, baseP, bullP].forEach((v) => { if (typeof v === 'number' && v > 0) allVals.push(v); });
+    const rawMin = Math.min(...allVals);
+    const rawMax = Math.max(...allVals);
+    const padSpan = Math.max(rawMax - rawMin, rawMax * 0.15) * 0.10;
+    const lo = Math.max(0, rawMin - padSpan);
+    const hi = rawMax + padSpan;
+    const span = Math.max(1e-6, hi - lo);
+
+    const xHist = (idx) => padL + (idx / Math.max(1, series.length - 1)) * histW;
+    const yPos = (v) => padT + plotH - ((v - lo) / span) * plotH;
+
+    // Horizontal gridlines (5 ticks)
+    const ticks = [0, 0.25, 0.5, 0.75, 1.0].map((frac) => {
+      const val = lo + frac * span;
+      const y = yPos(val);
+      return `
+        <line x1="${padL}" y1="${y.toFixed(1)}" x2="${xEnd}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-width="1" />
+        <text x="${padL - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="10">${esc(fmtPrice(val, currency, val >= 100 ? 0 : 1))}</text>
+      `;
+    }).join('');
+
+    // Historical price polyline & 200-DMA polyline
+    const pricePts = series.map((pt, i) => `${xHist(i).toFixed(1)},${yPos(pt.p).toFixed(1)}`).join(' ');
+    const dmaSegments = [];
+    let curSeg = [];
+    series.forEach((pt, i) => {
+      if (typeof pt.dma200 === 'number' && pt.dma200 > 0) {
+        curSeg.push(`${xHist(i).toFixed(1)},${yPos(pt.dma200).toFixed(1)}`);
+      } else if (curSeg.length) {
+        dmaSegments.push(curSeg.join(' '));
+        curSeg = [];
+      }
+    });
+    if (curSeg.length) dmaSegments.push(curSeg.join(' '));
+    const dmaSvg = dmaSegments.map((pts) => `<polyline fill="none" stroke="var(--text-muted)" stroke-width="1.25" stroke-dasharray="4 3" opacity="0.75" points="${pts}" />`).join('');
+
+    // Year x-axis labels (skip a partial December starting year so full years label evenly)
+    const firstYr = String((series[0] || {}).d || '').slice(0, 4);
+    const firstMo = Number(String((series[0] || {}).d || '').slice(5, 7));
+    const seenYears = new Set();
+    const yearTicks = [];
+    series.forEach((pt, i) => {
+      const yr = String(pt.d || '').slice(0, 4);
+      if (yr && !(yr === firstYr && firstMo >= 11) && !seenYears.has(yr)) {
+        seenYears.add(yr);
+        const x = xHist(i);
+        if (!yearTicks.length || x - yearTicks[yearTicks.length - 1].x >= 44) {
+          yearTicks.push({ yr, x });
+        }
+      }
+    });
+    const xAxisLabels = yearTicks.map((t) => `<text x="${t.x.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="10">${esc(t.yr)}</text>`).join('');
+
+    const yCur = yPos(series[series.length - 1].p);
+    let coneSvg = '';
+    if (typeof bearP === 'number' && typeof baseP === 'number' && typeof bullP === 'number') {
+      const yBull = yPos(bullP);
+      const yBase = yPos(baseP);
+      const yBear = yPos(bearP);
+
+      // Vertical collision-avoidance for right-side target labels
+      const labels = [
+        { key: 'BULL', yRaw: yBull, val: bullP, up: (sc.bull || {}).upside_pct, color: 'var(--green)' },
+        { key: 'BASE', yRaw: yBase, val: baseP, up: (sc.base || {}).upside_pct, color: 'var(--accent)', bold: true },
+        { key: 'BEAR', yRaw: yBear, val: bearP, up: (sc.bear || {}).upside_pct, color: 'var(--red)' },
+      ].sort((a, b) => a.yRaw - b.yRaw);
+      const minGap = 20;
+      for (let i = 0; i < labels.length; i++) {
+        labels[i].yLbl = Math.max(padT + 8, Math.min(padT + plotH - 4, labels[i].yRaw));
+        if (i > 0 && labels[i].yLbl < labels[i - 1].yLbl + minGap) {
+          labels[i].yLbl = labels[i - 1].yLbl + minGap;
+        }
+      }
+      for (let i = labels.length - 1; i >= 0; i--) {
+        if (labels[i].yLbl > padT + plotH - 4) {
+          labels[i].yLbl = padT + plotH - 4;
+        }
+        if (i > 0 && labels[i - 1].yLbl > labels[i].yLbl - minGap) {
+          labels[i - 1].yLbl = labels[i].yLbl - minGap;
+        }
+      }
+
+      const labelSvg = labels.map((lb) => `
+        <line x1="${xEnd}" y1="${lb.yRaw.toFixed(1)}" x2="${xEnd + 6}" y2="${lb.yLbl.toFixed(1)}" stroke="${lb.color}" stroke-width="1" opacity="0.6" />
+        <circle cx="${xEnd}" cy="${lb.yRaw.toFixed(1)}" r="${lb.bold ? 3.5 : 2.8}" fill="${lb.color}" />
+        <text x="${xEnd + 10}" y="${(lb.yLbl + 3.5).toFixed(1)}" fill="${lb.color}" font-family="var(--font-mono)" font-size="${lb.bold ? 10.5 : 10}" font-weight="${lb.bold ? 700 : 600}">${lb.key} ${esc(fmtPrice(lb.val, currency, lb.val >= 100 ? 0 : 1))} (${esc(fmtSignedPct(lb.up))})</text>
+      `).join('');
+
+      coneSvg = `
+        <polygon points="${xToday.toFixed(1)},${yCur.toFixed(1)} ${xEnd.toFixed(1)},${yBull.toFixed(1)} ${xEnd.toFixed(1)},${yBear.toFixed(1)}" fill="var(--accent)" fill-opacity="0.10" />
+        <line x1="${xToday.toFixed(1)}" y1="${yCur.toFixed(1)}" x2="${xEnd.toFixed(1)}" y2="${yBull.toFixed(1)}" stroke="var(--green)" stroke-width="1.25" stroke-dasharray="3 3" />
+        <line x1="${xToday.toFixed(1)}" y1="${yCur.toFixed(1)}" x2="${xEnd.toFixed(1)}" y2="${yBear.toFixed(1)}" stroke="var(--red)" stroke-width="1.25" stroke-dasharray="3 3" />
+        <line x1="${xToday.toFixed(1)}" y1="${yCur.toFixed(1)}" x2="${xEnd.toFixed(1)}" y2="${yBase.toFixed(1)}" stroke="var(--accent)" stroke-width="2.2" />
+        <text x="${(xToday + foreW * 0.5).toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="var(--accent)" font-family="var(--font-mono)" font-size="10">0–3 YR MODEL CONE</text>
+        <text x="${xEnd.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="10">+3Y</text>
+        ${labelSvg}
+      `;
+    }
+
+    return `
+      <div class="tp-chart-box">
+        <div class="tp-chart-head">
+          <div class="stocks-eyebrow" style="margin:0">5-YEAR PRICE TRAJECTORY &amp; 0–3 YEAR TARGET CONE</div>
+          <div class="tp-legend">
+            <span class="tp-legend-item"><span class="tp-swatch" style="background:var(--text-primary)"></span>5Y Price</span>
+            <span class="tp-legend-item"><span class="tp-swatch dashed"></span>200-DMA</span>
+            <span class="tp-legend-item"><span class="tp-swatch" style="background:var(--accent)"></span>Base Target</span>
+            <span class="tp-legend-item"><span class="tp-swatch cone"></span>Bear–Bull Range</span>
+          </div>
+        </div>
+        <svg class="tp-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="5-year historical stock price and 0-to-3-year Bear, Base, and Bull model target price trajectory">
+          ${ticks}
+          <line x1="${xToday.toFixed(1)}" y1="${padT}" x2="${xToday.toFixed(1)}" y2="${padT + plotH}" stroke="var(--border-strong)" stroke-width="1" stroke-dasharray="3 3" />
+          ${dmaSvg}
+          <polyline fill="none" stroke="var(--text-primary)" stroke-width="1.75" points="${pricePts}" />
+          ${coneSvg}
+          <circle cx="${xToday.toFixed(1)}" cy="${yCur.toFixed(1)}" r="3.5" fill="var(--text-primary)" stroke="var(--bg-surface)" stroke-width="1.5" />
+          <text x="${xToday.toFixed(1)}" y="${padT - 6}" text-anchor="middle" fill="var(--text-secondary)" font-family="var(--font-mono)" font-size="9.5" font-weight="600">TODAY · ${esc(fmtPrice(curPrice, currency))}</text>
+          ${xAxisLabels}
+        </svg>
+      </div>
+    `;
+  }
+
+  function renderValuationTargetCard(w1, w6, vh, eyebrowText) {
+    const tp = w6.target_price_0_3y || null;
+    const hasHist = Boolean(vh && vh.available);
+    const priceObj = w1.price_at_research || w6.price_at_research || {};
+    const cur = (tp && tp.currency) || priceObj.currency || w1.reporting_currency || '';
+
+    if (!tp && !hasHist) {
+      return `
+        <div class="stocks-card">
+          <div class="stocks-card-head">
+            <div><div class="stocks-eyebrow"><span class="dot"></span>${esc(eyebrowText)}</div><h2 class="stocks-h2">0–3 Year Target Price &amp; <em>Valuation Bridge</em></h2></div>
+            <span class="stocks-badge">LEGACY SNAPSHOT</span>
+          </div>
+          <p class="stocks-small">5-year historical valuation bands and deterministic Bear/Base/Bull target prices were added after this dossier was generated. Re-run research on this company to compute its 0–3 year target price bridge.</p>
+        </div>
+      `;
+    }
+
+    let scenariosHtml = '';
+    if (tp && tp.scenarios) {
+      const isYield = String(tp.multiple_name || '').toLowerCase().includes('yield') || String(tp.method || '').toLowerCase().includes('yield');
+      const mUnit = isYield ? '%' : 'x';
+      const opSign = isYield ? '÷' : '×';
+      const tileDefs = [
+        ['bear', 'BEAR CASE (DOWNSIDE)', 'is-bear', 'stocks-badge-red'],
+        ['base', 'BASE TARGET (0–3 YR)', 'is-base', 'stocks-badge-blue'],
+        ['bull', 'BULL CASE (UPSIDE)', 'is-bull', 'stocks-badge-green'],
+      ];
+      const tiles = tileDefs.map(([k, label, cls, bdg]) => {
+        const s = tp.scenarios[k] || {};
+        const upCls = signedClass(s.upside_pct);
+        const formulaParts = [];
+        if (s.projected_metric_y3 != null) formulaParts.push(`Y3 ${esc(tp.metric_name || 'Metric')} ${esc(fmtPrice(s.projected_metric_y3, cur, 1))}`);
+        if (s.exit_multiple != null) formulaParts.push(`${opSign} ${fmtNum(s.exit_multiple)}${mUnit}`);
+        const cagrTag = s.growth_cagr_3y_pct != null ? ` (${fmtSignedPct(s.growth_cagr_3y_pct)} 3Y CAGR)` : '';
+        return `
+          <div class="tp-tile ${cls}">
+            <div class="tp-tile-head">
+              <span class="stocks-eyebrow" style="margin:0">${label}</span>
+              <span class="stocks-badge ${bdg}">${k === 'base' ? 'MODEL BASE' : k.toUpperCase()}</span>
+            </div>
+            <div class="tp-price">${esc(fmtPrice(s.target_price, cur, (s.target_price || 0) >= 1000 ? 0 : 1))}</div>
+            <div class="tp-delta-row">
+              <span class="${upCls}">${fmtSignedPct(s.upside_pct)}</span>
+              <span class="stocks-muted">&middot;</span>
+              <span class="stocks-muted">${s.implied_3y_cagr_pct != null ? `${fmtSignedPct(s.implied_3y_cagr_pct)}/yr` : '—'}</span>
+            </div>
+            ${formulaParts.length ? `<div class="tp-formula">${formulaParts.join(' ')}${cagrTag}</div>` : ''}
+            ${s.assumption ? `<p class="tp-assumption">${esc(s.assumption)}</p>` : ''}
+          </div>
+        `;
+      }).join('');
+
+      const normLine = (tp.starting_metric_normalized != null || tp.normalization_note)
+        ? `<div class="tp-norm-note"><strong>Valuation Basis:</strong> ${esc(tp.method)}${tp.starting_metric_normalized != null ? ` &middot; Starting ${esc(tp.metric_name)}: <strong>${esc(fmtPrice(tp.starting_metric_normalized, cur, 1))}</strong>` : ''}${tp.normalization_note ? ` — ${esc(tp.normalization_note)}` : ''}</div>`
+        : '';
+      const guardrails = Array.isArray(tp.guardrail_notes) && tp.guardrail_notes.length
+        ? `<div class="tp-guardrail"><strong>GRADE-CONSISTENCY GUARDRAIL APPLIED:</strong> ${esc(tp.guardrail_notes.join(' | '))}</div>`
+        : '';
+
+      scenariosHtml = `<div class="tp-scenarios-grid">${tiles}</div>${normLine}${guardrails}`;
+    }
+
+    // 5-Year Valuation Multiple Band Bar
+    let bandHtml = '';
+    let statsHtml = '';
+    if (hasHist) {
+      const bands = vh.multiple_bands || {};
+      const primaryKey = vh.primary_multiple_name === 'P/B' && bands.pb ? 'pb' : (bands.pe ? 'pe' : (bands.pb ? 'pb' : (bands.ev_ebitda ? 'ev_ebitda' : null)));
+      const bandLabels = { pe: 'P/E (TTM)', pb: 'P/B', ev_ebitda: 'EV / EBITDA' };
+      const pb = primaryKey ? bands[primaryKey] : null;
+      if (pb && pb.p25 != null && pb.p75 != null && pb.median_5y != null) {
+        const anchorLo = Math.min(pb.p10 ?? pb.p25, pb.current ?? pb.p25) * 0.90;
+        const anchorHi = Math.max(pb.p90 ?? pb.p75, pb.current ?? pb.p75) * 1.10;
+        const span = Math.max(0.5, anchorHi - anchorLo);
+        const pos = (v) => Math.max(2, Math.min(98, ((v - anchorLo) / span) * 100));
+        const leftIqr = pos(pb.p25);
+        const widthIqr = Math.max(4, pos(pb.p75) - leftIqr);
+        const otherChips = Object.entries(bands)
+          .filter(([k, b]) => k !== primaryKey && b && b.current != null && b.median_5y != null)
+          .map(([k, b]) => `<span class="meta-tag">${bandLabels[k] || k}: ${fmtNum(b.current, 'x')} (5Y Med ${fmtNum(b.median_5y, 'x')})</span>`)
+          .join(' ');
+        bandHtml = `
+          <div class="val-band-box">
+            <div class="val-band-head">
+              <div>
+                <div class="stocks-eyebrow" style="margin:0">5-YEAR HISTORICAL ${esc(bandLabels[primaryKey] || 'MULTIPLE')} BAND (${pb.samples || '—'} OBS)</div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                <span class="stocks-badge stocks-badge-blue">CURRENT ${fmtNum(pb.current, 'x')} &middot; ${esc(ordinalPct(pb.current_percentile))}</span>
+                ${otherChips}
+              </div>
+            </div>
+            <div class="val-band-track">
+              <div class="val-band-iqr" style="left:${leftIqr.toFixed(1)}%;width:${widthIqr.toFixed(1)}%" title="25th to 75th percentile normal valuation range"></div>
+              <div class="val-band-median" style="left:${pos(pb.median_5y).toFixed(1)}%" title="5Y Median: ${pb.median_5y}x"></div>
+              ${pb.current != null ? `<div class="val-band-current" style="left:${pos(pb.current).toFixed(1)}%" title="Current: ${pb.current}x (${ordinalPct(pb.current_percentile)})"></div>` : ''}
+            </div>
+            <div class="val-band-ticks">
+              <span>10th: <strong>${fmtNum(pb.p10, 'x')}</strong></span>
+              <span>25th: <strong>${fmtNum(pb.p25, 'x')}</strong></span>
+              <span>5Y Median: <strong>${fmtNum(pb.median_5y, 'x')}</strong></span>
+              <span>75th: <strong>${fmtNum(pb.p75, 'x')}</strong></span>
+              <span>90th: <strong>${fmtNum(pb.p90, 'x')}</strong></span>
+            </div>
+          </div>
+        `;
+      }
+
+      const pm = vh.price_metrics || {};
+      const gh = vh.growth_history || {};
+      const isFin = ['bank_nbfc', 'insurance'].includes(String(w1.accounting_mode || '').toLowerCase());
+      const growth5y = isFin ? (gh.bvps_cagr_5y_pct ?? gh.eps_cagr_5y_pct) : (gh.eps_cagr_5y_pct ?? gh.revenue_cagr_5y_pct);
+      const growth3y = isFin ? (gh.bvps_cagr_3y_pct ?? gh.eps_cagr_3y_pct) : (gh.eps_cagr_3y_pct ?? gh.revenue_cagr_3y_pct);
+      const growthLbl = isFin ? '5Y BVPS CAGR' : (gh.eps_cagr_5y_pct != null ? '5Y EPS CAGR' : '5Y REV CAGR');
+
+      statsHtml = `
+        <div class="val-stats-strip">
+          <div class="val-stat">
+            <div class="stocks-eyebrow" style="margin:0">${growthLbl}</div>
+            <div class="val-stat-val ${signedClass(growth5y)}">${fmtSignedPct(growth5y)}</div>
+            <div class="val-stat-sub">3Y CAGR: ${fmtSignedPct(growth3y)}</div>
+          </div>
+          <div class="val-stat">
+            <div class="stocks-eyebrow" style="margin:0">52-WEEK RANGE</div>
+            <div class="val-stat-val">${esc(fmtPrice(pm.low_52w, cur, 0))} – ${esc(fmtPrice(pm.high_52w, cur, 0))}</div>
+            <div class="val-stat-sub">${pm.pct_from_52w_high != null ? `${fmtSignedPct(pm.pct_from_52w_high)} vs 52W high` : '—'}</div>
+          </div>
+          <div class="val-stat">
+            <div class="stocks-eyebrow" style="margin:0">VS 200-DAY MA</div>
+            <div class="val-stat-val ${signedClass(pm.pct_vs_dma_200)}">${fmtSignedPct(pm.pct_vs_dma_200)}</div>
+            <div class="val-stat-sub">200-DMA: ${esc(fmtPrice(pm.dma_200, cur, 0))}</div>
+          </div>
+          <div class="val-stat">
+            <div class="stocks-eyebrow" style="margin:0">5Y MAX DRAWDOWN</div>
+            <div class="val-stat-val tp-negative">${pm.max_drawdown_5y_pct != null ? `${pm.max_drawdown_5y_pct.toFixed(1)}%` : '—'}</div>
+            <div class="val-stat-sub">Ann. Vol: ${fmtPct(pm.annualized_volatility_pct)}</div>
+          </div>
+          <div class="val-stat">
+            <div class="stocks-eyebrow" style="margin:0">BULL / BEAR R:R</div>
+            <div class="val-stat-val">${tp && tp.risk_reward_ratio != null ? `${fmtNum(tp.risk_reward_ratio)}x` : '—'}</div>
+            <div class="val-stat-sub">5Y Price CAGR: ${fmtSignedPct(pm.price_cagr_5y_pct)}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <section class="stocks-card">
+        <div class="stocks-card-head">
+          <div>
+            <div class="stocks-eyebrow"><span class="dot"></span>${esc(eyebrowText)}</div>
+            <h2 class="stocks-h2">0–3 Year Target Price &amp; <em>Valuation Bridge</em></h2>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <span class="stocks-badge stocks-badge-blue">MODEL ESTIMATE (0–3 YR)</span>
+            ${tp && tp.multiple_name ? `<span class="meta-tag">${esc(tp.metric_name || '')} &middot; ${esc(tp.multiple_name)}</span>` : ''}
+          </div>
+        </div>
+        ${scenariosHtml}
+        ${renderPriceTrajectorySvg(vh, tp, cur)}
+        ${bandHtml}
+        ${statsHtml}
+      </section>
+    `;
+  }
+
   function renderDossier(bundle) {
     const w1 = bundle.wf1 || {};
     const w2 = bundle.wf2 || {};
@@ -425,6 +810,8 @@
     const w4b = bundle.wf4b || {};
     const w5 = bundle.wf5 || {};
     const w6 = bundle.wf6 || {};
+    const vh = bundle.valuation_history || {};
+    const tp = w6.target_price_0_3y || null;
 
     const company = w1.company_name || w6.company_name || bundle.slug;
     const ticker = w1.ticker || w6.ticker || '';
@@ -432,9 +819,11 @@
     const asOf = w6.as_of_date || w1.as_of_date || '';
     const bc = bandClasses(w6.action_band);
     const priceObj = w1.price_at_research || w6.price_at_research || {};
-    const priceDisp = `${priceObj.currency || ''} ${fmtNum(priceObj.value)}`.trim();
+    const priceCur = priceObj.currency || w1.reporting_currency || '';
+    const priceDisp = priceObj.value != null ? fmtPrice(priceObj.value, priceCur) : '—';
     const val = w1.valuation_snapshot || {};
     const caps = w6.caps_applied || [];
+    const peBand = ((vh.multiple_bands || {}).pe) || null;
 
     const pillars = [
       ['financial_health', 'Financial Health', 25, 'var(--accent)'],
@@ -542,10 +931,15 @@
       ${caps.length ? `<div class="stocks-alert is-error"><strong>SCORE CAPS / FORENSIC VETO APPLIED:</strong> ${esc(caps.join(' | '))}</div>` : ''}
 
       <section class="stocks-kpi-grid">
-        <div class="stocks-kpi-tile highlight"><div class="stocks-eyebrow">PRICE AT RESEARCH</div><div class="stocks-kpi-val">${esc(priceDisp)}</div><div class="stocks-small">As of ${esc(priceObj.date || asOf)}</div></div>
+        <div class="stocks-kpi-tile"><div class="stocks-eyebrow">PRICE AT RESEARCH</div><div class="stocks-kpi-val">${esc(priceDisp)}</div><div class="stocks-small">As of ${esc(priceObj.date || asOf)}</div></div>
+        <div class="stocks-kpi-tile highlight">
+          <div class="stocks-eyebrow">0–3Y TARGET (BASE)</div>
+          <div class="stocks-kpi-val">${tp && tp.base_target != null ? esc(fmtPrice(tp.base_target, tp.currency || priceCur, tp.base_target >= 1000 ? 0 : 1)) : '—'}</div>
+          <div class="stocks-small">${tp && tp.base_upside_pct != null ? `<span class="stocks-mono ${signedClass(tp.base_upside_pct)}" style="font-weight:600">${tp.base_upside_pct >= 0 ? '▲' : '▼'} ${fmtSignedPct(tp.base_upside_pct)}</span>${tp.base_implied_3y_cagr_pct != null ? ` &middot; ${fmtSignedPct(tp.base_implied_3y_cagr_pct)}/yr` : ''}` : 'Model estimate pending'}</div>
+        </div>
         <div class="stocks-kpi-tile"><div class="stocks-eyebrow">MARKET CAP</div><div class="stocks-kpi-val">${esc((w1.market_cap || {}).display)}</div><div class="stocks-small">Basis: ${esc(w4.basis || 'Consolidated')}</div></div>
         <div class="stocks-kpi-tile"><div class="stocks-eyebrow">ANNUAL REVENUE</div><div class="stocks-kpi-val">${esc((w1.latest_annual_revenue || {}).display)}</div><div class="stocks-small">Net Margin: ${fmtPct(w1.profit_margin_pct)}</div></div>
-        <div class="stocks-kpi-tile"><div class="stocks-eyebrow">P/E (TTM)</div><div class="stocks-kpi-val">${fmtNum(val.pe_ttm, 'x')}</div><div class="stocks-small">5Y Median: ${fmtNum(val.pe_5y_median, 'x')}</div></div>
+        <div class="stocks-kpi-tile"><div class="stocks-eyebrow">P/E (TTM)</div><div class="stocks-kpi-val">${fmtNum(val.pe_ttm, 'x')}</div><div class="stocks-small">5Y Med: ${fmtNum(val.pe_5y_median, 'x')}${peBand && peBand.current_percentile != null ? ` (${esc(ordinalPct(peBand.current_percentile))})` : ''}</div></div>
         <div class="stocks-kpi-tile"><div class="stocks-eyebrow">3M SENTIMENT</div><div style="margin-top:8px">${sentBadge(w3.overall_sentiment)}</div><div class="stocks-small">90-day window</div></div>
         <div class="stocks-kpi-tile"><div class="stocks-eyebrow">FORENSIC / DATA</div><div style="margin-top:8px">${w5.hard_veto_triggered ? '<span class="stocks-badge stocks-badge-red">VETO</span>' : '<span class="stocks-badge stocks-badge-green">CLEAR</span>'}</div><div class="stocks-small">Confidence: ${esc(w6.data_confidence)}</div></div>
       </section>
@@ -567,6 +961,8 @@
             </div>
           </div>
         </div>
+
+        ${renderValuationTargetCard(w1, w6, vh, '02 · 0–3 YEAR TARGET & 5-YEAR VALUATION ANCHOR')}
 
         <div class="stocks-grid-2">
           <div class="stocks-card"><div class="stocks-card-head"><div><div class="stocks-eyebrow"><span class="dot" style="background:var(--green)"></span>UPSIDE</div><h3 class="stocks-h3">Bull Case (0–3 Yr)</h3></div></div><ul class="stocks-list">${(w6.bull_case || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>
@@ -661,8 +1057,9 @@
 
       <!-- TAB: WF6 -->
       <div id="d-wf6" class="dtab-panel">
+        ${renderValuationTargetCard(w1, w6, vh, 'WORKFLOW 06A · TARGET PRICE & VALUATION BRIDGE')}
         <div class="stocks-card">
-          <div class="stocks-card-head"><div><div class="stocks-eyebrow"><span class="dot"></span>WORKFLOW 06 &middot; 0–3 YEAR RUBRIC</div><h2 class="stocks-h2">Investment Grade <em>Scorecard</em></h2></div><span class="stocks-badge ${bc.badge}">${fmtNum(w6.final_score)} / 10 &middot; ${esc(w6.action_band)}</span></div>
+          <div class="stocks-card-head"><div><div class="stocks-eyebrow"><span class="dot"></span>WORKFLOW 06B &middot; 0–3 YEAR RUBRIC</div><h2 class="stocks-h2">Investment Grade <em>Scorecard</em></h2></div><span class="stocks-badge ${bc.badge}">${fmtNum(w6.final_score)} / 10 &middot; ${esc(w6.action_band)}</span></div>
           <p>${esc(w6.executive_verdict)}</p>
           <div class="stocks-stack" style="gap:12px">${pillarCards}</div>
         </div>

@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../styles.css?v=20261228b" />
-  <link rel="stylesheet" href="./stocks.css?v=20261228a" />
+  <link rel="stylesheet" href="./stocks.css?v=20261228b" />
 </head>
 <body>
   <a href="#stocksMain" class="skip-link">Skip to main content</a>
@@ -115,7 +115,7 @@
         <div id="jobProgressPanel" class="job-panel" hidden>
           <div class="job-head">
             <div>
-              <div class="stocks-eyebrow"><span class="dot"></span>LIVE PIPELINE EXECUTION (GITHUB ACTIONS &rarr; CLOUDFLARE R2)</div>
+              <div class="stocks-eyebrow"><span class="dot"></span>LIVE PIPELINE EXECUTION</div>
               <strong id="jobTitle">Running 7-workflow analysis&hellip;</strong>
             </div>
             <span id="jobStatusBadge" class="stocks-badge stocks-badge-blue">QUEUED</span>
@@ -162,13 +162,14 @@
                 <th>Exchange</th>
                 <th>Sector</th>
                 <th class="num">Grade (0–3Y)</th>
+                <th class="num">0–3Y Target</th>
                 <th>Action Band</th>
                 <th>3M Sentiment</th>
                 <th class="num">As Of</th>
               </tr>
             </thead>
             <tbody id="libraryRows">
-              <tr><td colspan="7" class="stocks-muted">Loading researched companies&hellip;</td></tr>
+              <tr><td colspan="8" class="stocks-muted">Loading researched companies&hellip;</td></tr>
             </tbody>
           </table>
         </div>
@@ -195,10 +196,9 @@
 
     <footer class="stocks-footer">
       <span><strong>Disclaimer:</strong> For informational and educational research purposes only. Not personalized investment advice or SEBI-registered research recommendations.</span>
-      <span class="stocks-mono">FUNDSCOPE STOCKS &middot; CLOUDFLARE R2 + GITHUB ACTIONS</span>
     </footer>
   </main>
 
-  <script src="./stocks.js?v=20261228a"></script>
+  <script src="./stocks.js?v=20261228b"></script>
 </body>
 </html>
