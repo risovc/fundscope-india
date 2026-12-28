@@ -18,6 +18,7 @@ const ALLOWED_STATIC_FILES = new Set([
   'mf-universe.json',
   'manifest.json',
   'search-index.json',
+  'groww-map.json',
 ]);
 
 export function resolveR2Key(searchParams) {

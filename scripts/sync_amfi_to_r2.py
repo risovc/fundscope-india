@@ -1644,6 +1644,51 @@ def deduplicate_funds(funds: list[dict]) -> list[dict]:
     return kept
 
 
+def fetch_groww_direct_slug_map(timeout: int = 15, max_pages: int = 10) -> dict[str, str]:
+    """Fetch exact AMFI scheme_code -> Groww Direct Growth URL slug map from Groww's public catalog."""
+    by_code: dict[str, str] = {}
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+        "Accept": "application/json",
+    }
+    for page in range(max_pages):
+        url = (
+            "https://groww.in/v1/api/search/v1/derived/scheme"
+            f"?doc_type=scheme&page={page}&plan_type=Direct&size=500"
+        )
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        except Exception as exc:
+            print(f"[Groww] Warning: catalog page {page} failed ({exc}); keeping {len(by_code)} mappings.", flush=True)
+            break
+        items = data.get("content") if isinstance(data, dict) else None
+        if not isinstance(items, list) or not items:
+            break
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            sc = str(it.get("scheme_code") or "").strip()
+            sid = str(it.get("direct_search_id") or it.get("search_id") or it.get("id") or "").strip()
+            if sc and sid:
+                by_code[sc] = sid
+        if len(items) < 500:
+            break
+    if by_code:
+        print(f"[Groww] Mapped {len(by_code)} exact AMFI Direct schemes to Groww slugs.", flush=True)
+    return by_code
+
+
+def build_groww_map_payload(by_code: dict[str, str], generated_at: str) -> dict:
+    return {
+        "schemaVersion": "1.0",
+        "generatedAt": generated_at,
+        "count": len(by_code),
+        "byCode": dict(sorted(by_code.items())),
+    }
+
+
 def run_sync(
     sync_all: bool,
     local_only: bool,
@@ -2007,6 +2052,7 @@ def run_sync(
             except ValueError:
                 pass
 
+    groww_map = fetch_groww_direct_slug_map()
     funds = []
     for code, rec in tracker.items():
         if is_disqualified_scheme_name(rec.get("name", "")):
@@ -2051,9 +2097,11 @@ def run_sync(
             if ds_obj.get(k) is not None
         } if ds_obj else None
 
+        groww_slug = groww_map.get(str(code)) or rec.get("growwSlug") or ""
         funds.append({
             "code": str(code),
             "isin": rec.get("isin", ""),
+            "growwSlug": groww_slug,
             "name": rec["name"],
             "amc": rec.get("amc", "Indian AMC"),
             "category": rec["category"],
@@ -2207,6 +2255,10 @@ def run_sync(
         json.dump(manifest, fp, separators=(",", ":"))
     with open(os.path.join(DATA_DIR, "search-index.json"), "w", encoding="utf-8") as fp:
         json.dump(search_index, fp, separators=(",", ":"))
+    groww_payload = build_groww_map_payload(groww_map, today_iso) if len(groww_map) >= 100 else None
+    if groww_payload:
+        with open(os.path.join(DATA_DIR, "groww-map.json"), "w", encoding="utf-8") as fp:
+            json.dump(groww_payload, fp, separators=(",", ":"))
     with open(tracker_local, "w", encoding="utf-8") as fp:
         json.dump(tracker, fp, separators=(",", ":"))
 
@@ -2226,10 +2278,12 @@ def run_sync(
         cat_uploads.append((f"categories/{slug}.json", cat_payload))
 
     if r2:
-        print("[R2] Uploading mf-universe.json, manifest.json, search-index.json, categories/*, state/amfi-tracker.json...")
+        print("[R2] Uploading mf-universe.json, manifest.json, search-index.json, groww-map.json, categories/*, state/amfi-tracker.json...")
         r2.put_json("mf-universe.json", universe_payload)
         r2.put_json("manifest.json", manifest)
         r2.put_json("search-index.json", search_index)
+        if groww_payload:
+            r2.put_json("groww-map.json", groww_payload)
         for r2_key, payload in cat_uploads:
             r2.put_json(r2_key, payload)
         r2.put_json("state/amfi-tracker.json", tracker)
@@ -2245,11 +2299,29 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Sync authoritative Indian Mutual Fund AMFI NAVs to Cloudflare R2")
     parser.add_argument("--all", action="store_true", help="Collect ALL open-ended Direct-Growth schemes across 7 SEBI categories")
     parser.add_argument("--local-only", action="store_true", help="Write JSONs locally without uploading to Cloudflare R2")
+    parser.add_argument("--groww-map-only", action="store_true", help="Only fetch and write data/groww-map.json (and upload to R2 unless --local-only)")
     parser.add_argument("--no-kuvera", action="store_true", help="Skip Kuvera ISIN TER/AUM enrichment")
     parser.add_argument("--workers", type=int, default=10, help="Concurrent HTTP workers for backfill & enrichment (default 10)")
     parser.add_argument("--backfill-daily-limit", type=int, default=60, help="Max existing tracked schemes to backfill full daily-NAV stats per run (default 60)")
     parser.add_argument("--force-backfill", action="store_true", help="Re-fetch full mfapi.in history for all selected schemes")
     args = parser.parse_args()
+    if args.groww_map_only:
+        by_code = fetch_groww_direct_slug_map()
+        if len(by_code) < 100:
+            print("ERROR: Failed to fetch Groww direct slug map.", file=sys.stderr)
+            return 1
+        payload = build_groww_map_payload(by_code, datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+        os.makedirs(DATA_DIR, exist_ok=True)
+        out_path = os.path.join(DATA_DIR, "groww-map.json")
+        with open(out_path, "w", encoding="utf-8") as fp:
+            json.dump(payload, fp, separators=(",", ":"))
+        print(f"[Groww] Wrote {len(by_code)} mappings to {out_path}")
+        if not args.local_only:
+            r2 = build_r2_client()
+            if r2:
+                r2.put_json("groww-map.json", payload)
+                print(f"[R2] Uploaded groww-map.json to bucket '{r2.bucket}'")
+        return 0
     return run_sync(
         sync_all=args.all,
         local_only=args.local_only,
