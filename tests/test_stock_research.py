@@ -91,6 +91,50 @@ class TestStockResearchPipeline(unittest.TestCase):
         self.assertEqual(idx2["count"], 2)
         self.assertEqual(idx2["reports"][0]["slug"], "sample-high-nse")
 
+    def test_scale_sec_to_millions_and_prefetched_detection(self):
+        raw_sec = {
+            "source": "sec_edgar",
+            "tier": 1,
+            "entity_name": "Alphabet Inc.",
+            "cik": "0001652044",
+            "url": "https://www.sec.gov/edgar/browse/?CIK=0001652044",
+            "statements": {
+                "balance_sheet": {
+                    "total_assets": {"unit": "USD", "values": {"FY2025": 595281000000.0}, "latest_interim": {"end_date": "2026-09-30", "value": 1003312000000.0}},
+                    "total_liabilities": {"unit": "USD", "values": {"FY2025": 180016000000.0}, "latest_interim": None},
+                    "total_equity": {"unit": "USD", "values": {"FY2025": 415265000000.0}, "latest_interim": None},
+                    "empty_field": {"unit": None, "values": {}, "latest_interim": None},
+                },
+                "income_statement": {
+                    "revenue": {"unit": "USD", "values": {"FY2025": 350018000000.0}},
+                    "net_income": {"unit": "USD", "values": {"FY2025": 100118000000.0}},
+                    "diluted_eps": {"unit": "USD/shares", "values": {"FY2025": 8.04}},
+                },
+                "cash_flow": {
+                    "operating_cash_flow": {"unit": "USD", "values": {"FY2025": 125299000000.0}},
+                    "capex": {"unit": "USD", "values": {"FY2025": 52535000000.0}},
+                    "investing_cash_flow": {"unit": "USD", "values": {"FY2025": -45536000000.0}},
+                },
+            },
+        }
+        scaled = run_pipeline.scale_sec_to_millions(raw_sec)
+        self.assertEqual(scaled["unit_scale"], "USD Millions")
+        self.assertEqual(scaled["statements"]["balance_sheet"]["total_assets"]["values"]["FY2025"], 595281.0)
+        self.assertEqual(scaled["statements"]["balance_sheet"]["total_assets"]["latest_interim"]["value"], 1003312.0)
+        self.assertEqual(scaled["statements"]["income_statement"]["diluted_eps"]["values"]["FY2025"], 8.04)
+        self.assertNotIn("empty_field", scaled["statements"]["balance_sheet"])
+        self.assertTrue(run_pipeline.has_prefetched_statements(scaled))
+        self.assertFalse(run_pipeline.has_prefetched_statements({}))
+
+    def test_job_tracker_marks_active_step_failed(self):
+        r2 = MockR2()
+        tracker = run_pipeline.JobTracker(r2, "job-1", "googl-us", "Alphabet Inc.")
+        tracker.update("04", "running", "Running WF4")
+        tracker.update(message="Pipeline failed.", status="failed", error="TimeoutError")
+        saved = r2.get_json("stocks/jobs/job-1.json")
+        self.assertEqual(saved["status"], "failed")
+        self.assertEqual(saved["steps"]["04"], "failed")
+
 
 if __name__ == "__main__":
     unittest.main()
