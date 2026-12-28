@@ -652,11 +652,29 @@ ul.stocks-list li { font-size: 14px; }
   background: var(--accent);
   opacity: 0.22;
 }
+.tp-chart-stage {
+  position: relative;
+}
 .tp-svg {
   display: block;
   width: 100%;
   height: auto;
   overflow: visible;
+}
+.tp-chart-stage .chart-tooltip {
+  min-width: 215px;
+  max-width: 290px;
+}
+.tp-chart-stage .ct-row strong {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.tp-chart-hint {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-top: 4px;
+  text-align: right;
 }
 
 /* 5-Year Valuation Multiple Band Bar */
