@@ -62,6 +62,7 @@ class JobTracker:
         self.r2 = r2
         self.job_id = job_id
         self.key = f"stocks/jobs/{job_id}.json" if job_id else ""
+        self.current_step: str | None = None
         self.state: dict[str, Any] = {
             "job_id": job_id,
             "slug": slug,
@@ -75,6 +76,12 @@ class JobTracker:
     def update(self, step: str | None = None, step_status: str | None = None, message: str = "", status: str | None = None, error: str | None = None) -> None:
         if step and step_status:
             self.state["steps"][step] = step_status
+            if step_status == "running":
+                self.current_step = step
+            elif step_status in {"done", "failed"} and self.current_step == step:
+                self.current_step = None
+        elif status == "failed" and self.current_step:
+            self.state["steps"][self.current_step] = "failed"
         if message:
             self.state["message"] = message
         if status:
@@ -82,12 +89,15 @@ class JobTracker:
         if error:
             self.state["error"] = error
         self.state["updated_at"] = utc_now()
-        print(f"[JOB {self.job_id or 'local'}] {self.state['status']} | step={step}:{step_status} | {message}")
+        print(
+            f"[JOB {self.job_id or 'local'}] {self.state['status']} | step={step or self.current_step}:{step_status} | {message}",
+            flush=True,
+        )
         if self.r2 and self.key:
             try:
                 self.r2.put_json(self.key, self.state)
             except Exception as exc:
-                print(f"WARN: Could not update job status in R2: {exc}", file=sys.stderr)
+                print(f"WARN: Could not update job status in R2: {exc}", file=sys.stderr, flush=True)
 
 
 def trim_screener_for_prompt(data: dict[str, Any]) -> dict[str, Any]:
@@ -106,6 +116,60 @@ def trim_screener_for_prompt(data: dict[str, Any]) -> dict[str, Any]:
         "top_ratios": data.get("top_ratios", [])[:12],
         "tables": trimmed_tables,
     }
+
+
+def scale_sec_to_millions(data: dict[str, Any]) -> dict[str, Any]:
+    """Scale SEC EDGAR USD figures to USD Millions and drop empty XBRL tags."""
+    if not data or data.get("error"):
+        return data
+    scaled_stmts: dict[str, Any] = {}
+    for stmt_name, fields in (data.get("statements") or {}).items():
+        if not isinstance(fields, dict):
+            continue
+        out_fields = {}
+        for key, node in fields.items():
+            if not isinstance(node, dict) or not node.get("values"):
+                continue
+            unit = str(node.get("unit") or "")
+            is_usd = unit == "USD"
+            vals = {}
+            for fy, val in (node.get("values") or {}).items():
+                if isinstance(val, (int, float)):
+                    vals[fy] = round(val / 1_000_000.0, 1) if is_usd else round(val, 2)
+            interim = node.get("latest_interim")
+            if isinstance(interim, dict) and isinstance(interim.get("value"), (int, float)):
+                interim = {
+                    "end_date": interim.get("end_date"),
+                    "value": round(interim["value"] / 1_000_000.0, 1) if is_usd else round(interim["value"], 2),
+                }
+            out_fields[key] = {
+                "unit": "USD Millions" if is_usd else unit,
+                "values": vals,
+                "latest_interim": interim,
+            }
+        scaled_stmts[stmt_name] = out_fields
+    return {
+        "source": data.get("source"),
+        "tier": data.get("tier"),
+        "entity_name": data.get("entity_name"),
+        "cik": data.get("cik"),
+        "url": data.get("url"),
+        "unit_scale": "USD Millions",
+        "statements": scaled_stmts,
+    }
+
+
+def has_prefetched_statements(prefetched: dict[str, Any]) -> bool:
+    """Return True when Tier-1 SEC EDGAR or Tier-2 Screener already supplied 3-statement tables."""
+    if not prefetched or prefetched.get("error"):
+        return False
+    if prefetched.get("source") == "sec_edgar":
+        stmts = prefetched.get("statements") or {}
+        return all(len(stmts.get(k) or {}) >= 3 for k in ("balance_sheet", "income_statement", "cash_flow"))
+    if prefetched.get("source") == "screener_in":
+        tbls = prefetched.get("tables") or {}
+        return all(len(tbls.get(k) or []) >= 4 for k in ("balance-sheet", "profit-loss", "cash-flow"))
+    return False
 
 
 def upsert_r2_index(r2: R2Client, bundle: dict[str, Any]) -> None:
@@ -300,13 +364,16 @@ Return ONLY valid JSON:
 
         # ---------- WF4: 3-Year 3-Statement Financials ----------
         tracker.update("04", "running", "WF4: Extracting 3-year 3-statement financials & running deterministic math validator...")
-        prefetched_fin = raw_india_cons if is_india else (raw_sec if is_us else {})
+        prefetched_fin = raw_india_cons if is_india else (scale_sec_to_millions(raw_sec) if is_us else {})
         prefetched_stand = raw_india_stand if is_india else {}
+        use_wf4_search = not has_prefetched_statements(prefetched_fin)
+        wf4_unit_scale = prefetched_fin.get("unit_scale") or wf1.get("unit_scale")
         wf4_prompt = f"""Execute Workflow 4 (3-Year 3-Statement Financials) for {wf1.get('company_name')} ({wf1.get('ticker')}).
-Accounting mode: {wf1.get('accounting_mode', accounting_mode)} | Reporting Currency: {wf1.get('reporting_currency')} | Unit Scale: {wf1.get('unit_scale')}.
+Accounting mode: {wf1.get('accounting_mode', accounting_mode)} | Reporting Currency: {wf1.get('reporting_currency')} | Unit Scale: {wf4_unit_scale}.
 Use CONSOLIDATED statements first. Record capex, interest_expense, depreciation_amortization as POSITIVE magnitudes. Use null (never guess) if missing.
-Include 3 completed fiscal years (oldest to newest) plus latest_interim_period if newer balance sheet exists.
+Include the 3 latest completed fiscal years (oldest to newest) plus latest_interim_period if a newer balance sheet exists in the pre-fetched data.
 If accounting_mode is bank_nbfc/insurance/reit, populate sector_metrics (e.g. nim_pct, gnpa_pct, nnpa_pct, car_pct, pcr_pct).
+IMPORTANT: Keep all monetary values strictly in {wf4_unit_scale}. Use exact figures from the pre-fetched official data below without re-scaling.
 
 Pre-fetched official/structured financial data:
 Consolidated/SEC: {json.dumps(prefetched_fin, ensure_ascii=False)[:14000]}
@@ -321,8 +388,8 @@ Return ONLY valid JSON:
   "accounting_mode": "{wf1.get('accounting_mode', accounting_mode)}",
   "basis": "Consolidated",
   "reporting_currency": "{wf1.get('reporting_currency')}",
-  "unit_scale": "{wf1.get('unit_scale')}",
-  "fiscal_years": ["FY2024", "FY2025", "FY2026"],
+  "unit_scale": "{wf4_unit_scale}",
+  "fiscal_years": ["FY2023", "FY2024", "FY2025"],
   "latest_interim_period": null,
   "statements": {{
     "balance_sheet": {{
@@ -367,7 +434,12 @@ Return ONLY valid JSON:
   "data_gaps": [],
   "sources": [{{"title": "...", "url": "https://...", "tier": 1, "filing_type": "Annual Report / 10-K / Screener", "accessed": "{today}"}}]
 }}"""
-        wf4, _ = gemini.generate_json(SYSTEM_ANALYST, wf4_prompt, use_google_search=True)
+        wf4, _ = gemini.generate_json(
+            SYSTEM_ANALYST,
+            wf4_prompt,
+            use_google_search=use_wf4_search,
+            timeout=180,
+        )
         wf4["as_of_date"] = today
 
         # Deterministic ratio validation via compute_ratios.py

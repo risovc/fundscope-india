@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-flash-latest"
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
 
@@ -58,16 +58,13 @@ class GeminiClient:
         if not self.api_key:
             raise ValueError("GEMINI_API_KEY environment variable is required.")
 
-    def generate_json(
+    def _build_payload(
         self,
         system_prompt: str,
         user_prompt: str,
-        use_google_search: bool = True,
-        temperature: float = 0.2,
-        max_retries: int = 3,
-    ) -> tuple[dict[str, Any], list[dict[str, str]]]:
-        """Call Gemini and return `(parsed_json, grounding_sources)`."""
-        url = f"{BASE_URL}/{urllib.parse.quote(self.model)}:generateContent"
+        use_google_search: bool,
+        temperature: float,
+    ) -> bytes:
         payload: dict[str, Any] = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
@@ -80,18 +77,36 @@ class GeminiClient:
             payload["tools"] = [{"google_search": {}}]
         else:
             payload["generationConfig"]["responseMimeType"] = "application/json"
+        return json.dumps(payload).encode("utf-8")
 
-        body = json.dumps(payload).encode("utf-8")
+    def generate_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        use_google_search: bool = True,
+        temperature: float = 0.2,
+        max_retries: int = 3,
+        timeout: int = 180,
+    ) -> tuple[dict[str, Any], list[dict[str, str]]]:
+        """Call Gemini and return `(parsed_json, grounding_sources)`.
+
+        If Google Search grounding times out repeatedly, automatically falls
+        back on the final attempt to direct structured JSON generation so a
+        slow search sub-call does not abort the 7-workflow pipeline.
+        """
+        url = f"{BASE_URL}/{urllib.parse.quote(self.model)}:generateContent"
         headers = {
             "Content-Type": "application/json",
             "x-goog-api-key": self.api_key,
         }
 
         last_err: Exception | None = None
+        active_search = use_google_search
         for attempt in range(max_retries):
+            body = self._build_payload(system_prompt, user_prompt, active_search, temperature)
             req = urllib.request.Request(url, data=body, headers=headers, method="POST")
             try:
-                with urllib.request.urlopen(req, timeout=90) as resp:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                 candidates = data.get("candidates") or []
                 if not candidates:
@@ -118,7 +133,15 @@ class GeminiClient:
                 raise last_err
             except Exception as exc:
                 last_err = exc
+                is_timeout = isinstance(exc, TimeoutError) or "timed out" in str(exc).lower()
                 if attempt < max_retries - 1:
+                    if is_timeout and active_search and attempt == max_retries - 2:
+                        print(
+                            f"WARN: Gemini grounded request timed out after {timeout}s; "
+                            "retrying final attempt in direct JSON mode without Google Search.",
+                            flush=True,
+                        )
+                        active_search = False
                     time.sleep(2 * (attempt + 1))
                     continue
                 raise
