@@ -27,7 +27,7 @@
                 latest.lastW = Math.round(el.clientWidth);
                 latest.fn();
               }
-            }, 90);
+            }, 40);
           }
         }
       })
@@ -313,65 +313,83 @@
   }
 
   /**
-   * Diverging Horizontal Bar Chart for Signal Predictive Power (Spearman Rank IC)
+   * Responsive Diverging Horizontal Bar Matrix for Signal Predictive Power (Spearman Rank IC).
+   * Uses real HTML labels and statistics (zero SVG text clipping or overlap) paired with
+   * inline SVG diverging bar tracks sharing an identical zero axis and scale across all rows.
    */
   function renderSignalIcChart(container, signalIC) {
     if (!signalIC || !signalIC.length) {
       container.replaceChildren(hEl('div', { class: 'micro-note' }, 'Need at least 4 eligible funds in category to measure cross-sectional Rank IC.'));
       return;
     }
-    const W = measureWidth(container, 620, 320, 680);
-    const isNarrow = W < 460;
-    const rowH = isNarrow ? 36 : 34;
-    const pad = isNarrow ? { top: 26, right: 14, bottom: 20, left: 132 } : { top: 26, right: 24, bottom: 24, left: 168 };
-    const H = pad.top + pad.bottom + signalIC.length * rowH;
-    const plotW = W - pad.left - pad.right;
-    const midX = pad.left + plotW * 0.5;
-    registerResponsive(container, W, () => renderSignalIcChart(container, signalIC));
     const maxAbs = Math.max(0.5, ...signalIC.map((s) => Math.max(Math.abs(s.avgReturnIC), Math.abs(s.avgSafetyIC))));
+    const half = 100;
 
-    const xOf = (v) => midX + (v / maxAbs) * (plotW * 0.48);
+    const makeBar = (val, y, h, color, opacity) => {
+      const w = Math.max(2, (Math.abs(val) / maxAbs) * 98);
+      const x = val >= 0 ? half : half - w;
+      return sEl('rect', {
+        x: x.toFixed(2),
+        y: String(y),
+        width: w.toFixed(2),
+        height: String(h),
+        rx: '2.5',
+        fill: color,
+        opacity: opacity !== undefined ? String(opacity) : null,
+      });
+    };
 
-    let svg = `
-      <line x1="${midX.toFixed(1)}" y1="${pad.top - 8}" x2="${midX.toFixed(1)}" y2="${H - pad.bottom}" stroke="var(--border-strong)" stroke-width="1.2" />
-      <text x="${midX.toFixed(1)}" y="14" text-anchor="middle" fill="var(--text-muted)" font-size="10.5" font-family="var(--font-mono)">0.0 (No Signal)</text>
-      <text x="${(pad.left + plotW).toFixed(1)}" y="14" text-anchor="end" fill="var(--green)" font-size="10.5" font-weight="600">+ Predictive →</text>
-      <text x="${pad.left}" y="14" text-anchor="start" fill="var(--red)" font-size="10.5" font-weight="600">← Mean-Reverting</text>
-    `;
+    const axisHead = hEl('div', { class: 'ic-axis-head', 'aria-hidden': 'true' }, [
+      hEl('span', { class: 'ic-axis-left' }, '← Mean-reverting'),
+      hEl('span', { class: 'ic-axis-zero mono' }, '0'),
+      hEl('span', { class: 'ic-axis-right' }, '+ Predictive →'),
+    ]);
 
-    signalIC.forEach((s, i) => {
-      const yBase = pad.top + i * rowH;
-      const retX = xOf(s.avgReturnIC);
-      const safX = xOf(s.avgSafetyIC);
-
-      const rx1 = Math.min(midX, retX);
-      const rw = Math.max(2, Math.abs(retX - midX));
-      const sx1 = Math.min(midX, safX);
-      const sw = Math.max(2, Math.abs(safX - midX));
-
+    const rows = signalIC.map((s) => {
+      const retStr = `${s.avgReturnIC >= 0 ? '+' : ''}${s.avgReturnIC.toFixed(2)}`;
+      const safStr = `${s.avgSafetyIC >= 0 ? '+' : ''}${s.avgSafetyIC.toFixed(2)}`;
+      const tStr = Number.isFinite(s.icTStat) ? `t=${s.icTStat >= 0 ? '+' : ''}${s.icTStat.toFixed(1)}${s.isSignificant ? '*' : ''}` : '';
       const retColor = s.avgReturnIC >= 0 ? 'var(--accent)' : 'var(--red)';
       const safColor = s.avgSafetyIC >= 0 ? 'var(--green)' : 'var(--amber)';
 
-      const tStr = Number.isFinite(s.icTStat) ? ` t=${s.icTStat >= 0 ? '+' : ''}${s.icTStat.toFixed(1)}${s.isSignificant ? '*' : ''}` : '';
-      svg += `
-        <text x="${pad.left - 10}" y="${(yBase + 16).toFixed(1)}" text-anchor="end" fill="var(--text-primary)" font-size="11.5" font-weight="500">${esc(s.label)}</text>
-        <rect x="${rx1.toFixed(1)}" y="${(yBase + 4).toFixed(1)}" width="${rw.toFixed(1)}" height="9" rx="3" fill="${retColor}" />
-        <rect x="${sx1.toFixed(1)}" y="${(yBase + 15).toFixed(1)}" width="${sw.toFixed(1)}" height="8" rx="3" fill="${safColor}" opacity="0.85" />
-        <text x="${(s.avgReturnIC >= 0 ? retX + 4 : retX - 4).toFixed(1)}" y="${(yBase + 12).toFixed(1)}" text-anchor="${s.avgReturnIC >= 0 ? 'start' : 'end'}" fill="var(--text-muted)" font-size="9.2" font-family="var(--font-mono)">${s.avgReturnIC >= 0 ? '+' : ''}${s.avgReturnIC.toFixed(2)}${tStr}</text>
-      `;
+      const trackSvg = sEl('svg', {
+        class: 'ic-bar-svg',
+        viewBox: '0 0 200 24',
+        preserveAspectRatio: 'none',
+        role: 'img',
+        'aria-label': `${s.label}: return IC ${retStr}${tStr ? ', ' + tStr : ''}; drawdown protection IC ${safStr}`,
+      });
+      trackSvg.appendChild(sEl('line', {
+        x1: String(half), y1: '0', x2: String(half), y2: '24',
+        stroke: 'var(--border-strong)', 'stroke-width': '1.2', 'vector-effect': 'non-scaling-stroke',
+      }));
+      trackSvg.appendChild(makeBar(s.avgReturnIC, 3, 8, retColor));
+      trackSvg.appendChild(makeBar(s.avgSafetyIC, 13, 7, safColor, 0.88));
+
+      return hEl('div', { class: 'ic-row' }, [
+        hEl('span', { class: 'ic-label' }, s.label),
+        hEl('div', { class: 'ic-track' }, [trackSvg]),
+        hEl('span', { class: 'ic-stat mono' }, [
+          hEl('strong', { class: s.avgReturnIC >= 0 ? 'ic-val-pos' : 'ic-val-neg' }, retStr),
+          tStr ? hEl('span', { class: 'ic-tstat' }, ` ${tStr}`) : null,
+        ]),
+      ]);
     });
 
-    container.innerHTML = `
-      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Signal predictive power rank IC chart">
-        ${svg}
-      </svg>
-      <div class="chart-legend">
-        <span class="legend-item"><span class="legend-dot" style="background:var(--accent)"></span>Future Return IC (+)</span>
-        <span class="legend-item"><span class="legend-dot" style="background:var(--red)"></span>Future Return IC (− Mean-Reverting)</span>
-        <span class="legend-item"><span class="legend-dot" style="background:var(--green)"></span>Future Drawdown Protection IC</span>
-        <span class="legend-item">* |t| ≥ 1.96 (adjusted for overlapping horizons)</span>
-      </div>
-    `;
+    const matrix = hEl('div', {
+      class: 'ic-matrix',
+      role: 'region',
+      'aria-label': 'Signal predictive power rank IC chart',
+    }, [axisHead, ...rows]);
+
+    const legend = hEl('div', { class: 'chart-legend' }, [
+      hEl('span', { class: 'legend-item' }, [hEl('span', { class: 'legend-dot', style: { background: 'var(--accent)' } }), 'Future Return IC (+)']),
+      hEl('span', { class: 'legend-item' }, [hEl('span', { class: 'legend-dot', style: { background: 'var(--red)' } }), 'Future Return IC (− Mean-Reverting)']),
+      hEl('span', { class: 'legend-item' }, [hEl('span', { class: 'legend-dot', style: { background: 'var(--green)' } }), 'Future Drawdown Protection IC']),
+      hEl('span', { class: 'legend-item' }, '* |t| ≥ 1.96 (adjusted for overlapping horizons)'),
+    ]);
+
+    container.replaceChildren(matrix, legend);
   }
 
   const SCATTER_PRESETS = {
@@ -490,10 +508,11 @@
       return;
     }
 
-    const W = measureWidth(container, 920, 310, 1080);
+    const W = measureWidth(container, 920, 290, 1080);
     const isNarrow = W < 500;
-    const H = isNarrow ? 250 : 284;
-    const pad = isNarrow ? { top: 22, right: 16, bottom: 38, left: 48 } : { top: 24, right: 32, bottom: 42, left: 64 };
+    const H = isNarrow ? 218 : 254;
+    const pad = isNarrow ? { top: 10, right: 12, bottom: 24, left: 46 } : { top: 12, right: 20, bottom: 26, left: 54 };
+    const tickFs = isNarrow ? 11 : 11.5;
     const plotW = W - pad.left - pad.right;
     const plotH = H - pad.top - pad.bottom;
     registerResponsive(container, W, () => renderScatterChart(container, rows, options));
@@ -523,11 +542,10 @@
 
     const svg = sEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': spec.title });
 
-    // Top-left sweet spot shading
+    // Top-left sweet spot shading (callout text rendered as wrapping HTML above the SVG)
     const sweetW = Number.isFinite(spec.refX) ? Math.max(40, xOf(spec.refX) - pad.left) : plotW * 0.5;
     const sweetH = Number.isFinite(spec.refY) ? Math.max(30, yOf(spec.refY) - pad.top) : plotH * 0.5;
-    svg.appendChild(sEl('rect', { x: pad.left, y: pad.top, width: sweetW.toFixed(1), height: sweetH.toFixed(1), fill: 'var(--green-soft)', opacity: '0.45' }));
-    svg.appendChild(sEl('text', { x: pad.left + 8, y: pad.top + 15, fill: 'var(--green)', 'font-size': '10.5', 'font-weight': '650' }, spec.sweetSpot));
+    svg.appendChild(sEl('rect', { x: pad.left, y: pad.top, width: sweetW.toFixed(1), height: sweetH.toFixed(1), fill: 'var(--green-soft)', opacity: '0.55' }));
 
     if (spec.diagonal) {
       const d0 = Math.max(minX, minY);
@@ -539,31 +557,29 @@
 
     if (Number.isFinite(spec.refX)) {
       const rx = xOf(spec.refX);
+      const refFlip = rx > W - pad.right - 78;
       svg.appendChild(sEl('line', { x1: rx.toFixed(1), y1: pad.top, x2: rx.toFixed(1), y2: H - pad.bottom, stroke: 'var(--border-strong)', 'stroke-dasharray': '4,3' }));
-      svg.appendChild(sEl('text', { x: (rx + 4).toFixed(1), y: H - pad.bottom - 5, fill: 'var(--text-muted)', 'font-size': '10', 'font-family': 'var(--font-mono)' }, spec.refXLabel));
+      svg.appendChild(sEl('text', { x: (refFlip ? rx - 5 : rx + 5).toFixed(1), y: H - pad.bottom - 5, 'text-anchor': refFlip ? 'end' : 'start', fill: 'var(--text-muted)', 'font-size': '10.5', 'font-family': 'var(--font-mono)' }, spec.refXLabel));
     }
     if (Number.isFinite(spec.refY)) {
       const ry = yOf(spec.refY);
       svg.appendChild(sEl('line', { x1: pad.left, y1: ry.toFixed(1), x2: W - pad.right, y2: ry.toFixed(1), stroke: 'var(--border-strong)', 'stroke-dasharray': '4,3' }));
-      svg.appendChild(sEl('text', { x: W - pad.right - 4, y: (ry - 5).toFixed(1), 'text-anchor': 'end', fill: 'var(--text-muted)', 'font-size': '10', 'font-family': 'var(--font-mono)' }, spec.refYLabel));
+      svg.appendChild(sEl('text', { x: W - pad.right - 4, y: (ry - 5).toFixed(1), 'text-anchor': 'end', fill: 'var(--text-muted)', 'font-size': '10.5', 'font-family': 'var(--font-mono)' }, spec.refYLabel));
     }
 
-    for (let k = 0; k <= 5; k++) {
-      const val = minX + (k / 5) * (maxX - minX);
+    const xTickSteps = isNarrow ? 3 : 5;
+    for (let k = 0; k <= xTickSteps; k++) {
+      const val = minX + (k / xTickSteps) * (maxX - minX);
       const x = xOf(val);
       svg.appendChild(sEl('line', { x1: x.toFixed(1), y1: pad.top, x2: x.toFixed(1), y2: H - pad.bottom, stroke: 'var(--border)', 'stroke-dasharray': '2,3', opacity: '0.65' }));
-      svg.appendChild(sEl('text', { x: x.toFixed(1), y: (H - pad.bottom + 14).toFixed(1), 'text-anchor': k === 5 ? 'end' : k === 0 ? 'start' : 'middle', fill: 'var(--text-muted)', 'font-size': '10', 'font-family': 'var(--font-mono)' }, spec.fmtX(val)));
+      svg.appendChild(sEl('text', { x: x.toFixed(1), y: (H - pad.bottom + 15).toFixed(1), 'text-anchor': k === xTickSteps ? 'end' : k === 0 ? 'start' : 'middle', fill: 'var(--text-muted)', 'font-size': tickFs, 'font-family': 'var(--font-mono)' }, spec.fmtX(val)));
     }
     for (let k = 0; k <= 4; k++) {
       const val = minY + (k / 4) * (maxY - minY);
       const y = yOf(val);
       svg.appendChild(sEl('line', { x1: pad.left, y1: y.toFixed(1), x2: W - pad.right, y2: y.toFixed(1), stroke: 'var(--border)', 'stroke-dasharray': '2,3' }));
-      svg.appendChild(sEl('text', { x: pad.left - 8, y: (y + 4).toFixed(1), 'text-anchor': 'end', fill: 'var(--text-muted)', 'font-size': '10.5', 'font-family': 'var(--font-mono)' }, spec.fmtY(val)));
+      svg.appendChild(sEl('text', { x: pad.left - 7, y: (y + 4).toFixed(1), 'text-anchor': 'end', fill: 'var(--text-muted)', 'font-size': tickFs, 'font-family': 'var(--font-mono)' }, spec.fmtY(val)));
     }
-
-    svg.appendChild(sEl('text', { x: (pad.left + plotW / 2).toFixed(1), y: H - 4, 'text-anchor': 'middle', fill: 'var(--text-muted)', 'font-size': '10.5' }, spec.xLabel));
-    const midY = (pad.top + plotH / 2).toFixed(1);
-    svg.appendChild(sEl('text', { x: 14, y: midY, 'text-anchor': 'middle', transform: `rotate(-90 14 ${midY})`, fill: 'var(--text-muted)', 'font-size': '11' }, spec.yLabel));
 
     const dense = pts.length > 12;
     const coords = pts.map((p) => ({ cx: xOf(spec.getX(p)), cy: yOf(spec.getY(p)) }));
@@ -576,6 +592,12 @@
     });
 
     const placedBoxes = [];
+    if (Number.isFinite(spec.refX)) {
+      const rx = xOf(spec.refX);
+      const refFlip = rx > W - pad.right - 78;
+      const refW = (spec.refXLabel || '').length * 6.4;
+      placedBoxes.push({ x: refFlip ? rx - 5 - refW : rx + 5, y: H - pad.bottom - 18, w: refW, h: 16 });
+    }
     const collidesLabel = (bx, by, bw, bh) =>
       placedBoxes.some((b) => bx < b.x + b.w + 12 && bx + bw + 12 > b.x && by < b.y + b.h + 6 && by + bh + 6 > b.y);
     const collidesDot = (bx, by, bw, bh, selfIdx) =>
@@ -595,17 +617,31 @@
       else if (p.fund.isIndex) fill = 'var(--green)';
       else if (p.metrics.isClosetIndexer) fill = 'var(--amber)';
 
-      const dot = sEl('circle', {
-        class: 'scatter-dot',
-        cx: cx.toFixed(1),
-        cy: cy.toFixed(1),
-        r: p.fund.isIndex ? '6' : '4.6',
-        fill,
-        'fill-opacity': p.fund.isIndex ? '0.95' : '0.84',
-        stroke: 'var(--bg-surface)',
-        'stroke-width': '1.4',
-        style: 'cursor:pointer',
-      });
+      const dot = p.fund.isIndex
+        ? sEl('rect', {
+            class: 'scatter-dot',
+            x: (cx - 5.5).toFixed(1),
+            y: (cy - 5.5).toFixed(1),
+            width: '11',
+            height: '11',
+            rx: '2',
+            fill,
+            'fill-opacity': '0.96',
+            stroke: 'var(--bg-surface)',
+            'stroke-width': '1.4',
+            style: 'cursor:pointer',
+          })
+        : sEl('circle', {
+            class: 'scatter-dot',
+            cx: cx.toFixed(1),
+            cy: cy.toFixed(1),
+            r: '4.8',
+            fill,
+            'fill-opacity': '0.84',
+            stroke: 'var(--bg-surface)',
+            'stroke-width': '1.4',
+            style: 'cursor:pointer',
+          });
 
       const show = (ev) => {
         const xv = spec.getX(p);
@@ -654,14 +690,21 @@
     svg.appendChild(dotsGroup);
     svg.appendChild(labelsGroup);
 
-    const legend = hEl('div', { class: 'chart-legend' }, [
-      ['var(--green)', 'Direct Index Fund'],
-      ['var(--accent)', 'Active Scheme'],
-      ['var(--amber)', 'Closet Indexer Flag'],
-      ['var(--red)', 'Merged / Wound Up'],
-    ].map(([c, lbl]) => hEl('span', { class: 'legend-item' }, [hEl('span', { class: 'legend-dot', style: { background: c } }), lbl])));
+    const sweetEl = hEl('div', { class: 'scatter-sweetspot' }, `↖ ${spec.sweetSpot}`);
+    const yLabelEl = hEl('div', { class: 'scatter-y-label' }, `${spec.yLabel} ↑`);
+    const xLabelEl = hEl('div', { class: 'scatter-x-label' }, spec.xLabel);
 
-    container.replaceChildren(svg, tipEl, legend);
+    const legend = hEl('div', { class: 'chart-legend' }, [
+      ['var(--green)', 'Direct Index Fund', true],
+      ['var(--accent)', 'Active Scheme', false],
+      ['var(--amber)', 'Closet Indexer Flag', false],
+      ['var(--red)', 'Merged / Wound Up', false],
+    ].map(([c, lbl, isSq]) => hEl('span', { class: 'legend-item' }, [
+      hEl('span', { class: 'legend-dot', style: { background: c, borderRadius: isSq ? '2px' : '99px' } }),
+      lbl,
+    ])));
+
+    container.replaceChildren(sweetEl, yLabelEl, svg, xLabelEl, tipEl, legend);
   }
 
   /**
