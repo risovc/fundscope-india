@@ -511,6 +511,242 @@ ul.stocks-list li { font-size: 14px; }
 .dtab-panel { display: none; flex-direction: column; gap: 18px; }
 .dtab-panel.active { display: flex; }
 
+/* 0–3 Year Target Price & 5-Year Historical Valuation Bridge */
+.tp-positive { color: var(--green); }
+.tp-negative { color: var(--red); }
+
+.tp-scenarios-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+@media (max-width: 780px) {
+  .tp-scenarios-grid { grid-template-columns: 1fr; }
+}
+
+.tp-tile {
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tp-tile.is-base {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.tp-tile.is-bear {
+  border-top: 2px solid var(--red);
+}
+.tp-tile.is-bull {
+  border-top: 2px solid var(--green);
+}
+.tp-tile-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.tp-price {
+  font-family: var(--font-mono);
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  color: var(--text-primary);
+}
+.tp-tile.is-base .tp-price { color: var(--accent); }
+.tp-delta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tp-formula {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  padding: 5px 8px;
+  border-radius: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  margin-top: 2px;
+}
+.tp-tile.is-base .tp-formula {
+  border-color: var(--accent-border, rgba(44,84,187,0.35));
+}
+.tp-assumption {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+.tp-norm-note {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  padding: 8px 12px;
+  border-left: 2px solid var(--border-strong);
+  background: var(--bg-surface-alt);
+  margin-bottom: 14px;
+}
+.tp-guardrail {
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid rgba(180,83,9,0.32);
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+/* Swiss Trajectory SVG Chart */
+.tp-chart-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-surface-alt);
+  padding: 14px 16px 10px;
+  margin-bottom: 16px;
+}
+.tp-chart-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.tp-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+.tp-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tp-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 2px;
+}
+.tp-swatch.dashed {
+  border-top: 2px dashed var(--text-muted);
+  height: 0;
+}
+.tp-swatch.cone {
+  height: 8px;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0.22;
+}
+.tp-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+/* 5-Year Valuation Multiple Band Bar */
+.val-band-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-surface-alt);
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+.val-band-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.val-band-track {
+  position: relative;
+  height: 12px;
+  border-radius: 4px;
+  background: var(--bg-tint);
+  border: 1px solid var(--border);
+  margin: 18px 0 10px;
+}
+.val-band-iqr {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--accent-soft);
+  border-left: 1px solid var(--accent-border, rgba(44,84,187,0.4));
+  border-right: 1px solid var(--accent-border, rgba(44,84,187,0.4));
+}
+.val-band-median {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  background: var(--text-secondary);
+  transform: translateX(-50%);
+}
+.val-band-current {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--accent);
+  border: 2px solid var(--bg-surface);
+  transform: translate(-50%, -50%);
+}
+.val-band-ticks {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.val-band-ticks strong { color: var(--text-primary); font-weight: 600; }
+
+/* 5Y Historical Context Stats Strip */
+.val-stats-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.val-stat {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-surface);
+  padding: 10px 12px;
+}
+.val-stat-val {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  margin-top: 2px;
+}
+.val-stat-sub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
 .stocks-footer {
   margin-top: 32px;
   padding-top: 16px;

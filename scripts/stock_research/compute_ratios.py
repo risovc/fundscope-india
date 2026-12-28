@@ -327,6 +327,163 @@ def map_action_band(score: float) -> str:
     return "High Conviction (8-10)"
 
 
+def _round_price(val: float) -> float:
+    if abs(val) >= 1000:
+        return float(round(val))
+    if abs(val) >= 50:
+        return round(val, 1)
+    return round(val, 2)
+
+
+def _implied_3y_cagr(current: float, target: float) -> float | None:
+    if current <= 0 or target <= 0:
+        return None
+    return round((((target / current) ** (1.0 / 3.0)) - 1.0) * 100.0, 1)
+
+
+def compute_target_price_0_3y(
+    grade: dict[str, Any],
+    ident: dict[str, Any],
+    final_score: float,
+    band: str,
+    effective_conf: str,
+    hard_veto: bool,
+) -> dict[str, Any] | None:
+    """Deterministically compute Bear/Base/Bull 0-3Y target prices and enforce grade-band guardrails."""
+    price_obj = grade.get("price_at_research") or ident.get("price_at_research") or {}
+    cur_price = num(price_obj.get("value"))
+    currency = price_obj.get("currency") or ident.get("reporting_currency") or ""
+    if cur_price is None or cur_price <= 0:
+        return None
+
+    raw_tp = grade.get("target_price_0_3y")
+    tp = dict(raw_tp) if isinstance(raw_tp, dict) else {}
+    method = str(tp.get("method") or "Forward Valuation Multiple (0-3 Yr)")
+    metric_name = str(tp.get("metric_name") or "Normalized EPS")
+    multiple_name = str(tp.get("multiple_name") or "P/E")
+    start_metric = num(tp.get("starting_metric_normalized"))
+    is_yield_method = "yield" in multiple_name.lower() or "yield" in method.lower()
+
+    raw_scenarios = tp.get("scenarios") if isinstance(tp.get("scenarios"), dict) else {}
+
+    # Default score-implied fallback multipliers if scenarios weren't provided
+    score_base_up = max(-25.0, min(80.0, (final_score - 5.0) * 14.0))
+    fallback_ups = {"bear": score_base_up - 28.0, "base": score_base_up, "bull": score_base_up + 32.0}
+
+    scenarios: dict[str, dict[str, Any]] = {}
+    for key in ("bear", "base", "bull"):
+        sc_in = raw_scenarios.get(key) if isinstance(raw_scenarios.get(key), dict) else {}
+        g_cagr = num(sc_in.get("growth_cagr_3y_pct"))
+        proj_y3 = num(sc_in.get("projected_metric_y3"))
+        exit_mult = num(sc_in.get("exit_multiple"))
+        explicit_price = num(sc_in.get("raw_target_price")) or num(sc_in.get("target_price"))
+
+        computed_y3 = proj_y3
+        if start_metric is not None and start_metric > 0 and g_cagr is not None:
+            # Clamp extreme growth inputs (-30% to +60% CAGR) to avoid overflow
+            g_clamped = max(-30.0, min(60.0, g_cagr))
+            computed_y3 = round(start_metric * ((1.0 + g_clamped / 100.0) ** 3), 2)
+
+        raw_price: float | None = None
+        if computed_y3 is not None and computed_y3 > 0 and exit_mult is not None and exit_mult > 0:
+            if is_yield_method:
+                raw_price = computed_y3 / (exit_mult / 100.0)
+            else:
+                raw_price = computed_y3 * exit_mult
+        elif explicit_price is not None and explicit_price > 0:
+            raw_price = explicit_price
+        else:
+            raw_price = cur_price * (1.0 + fallback_ups[key] / 100.0)
+
+        # Keep raw target positive and finite
+        raw_price = max(cur_price * 0.20, min(cur_price * 3.5, raw_price))
+        scenarios[key] = {
+            "growth_cagr_3y_pct": round(g_cagr, 1) if g_cagr is not None else None,
+            "projected_metric_y3": round(computed_y3, 2) if computed_y3 is not None else None,
+            "exit_multiple": round(exit_mult, 2) if exit_mult is not None else None,
+            "raw_target_price": _round_price(raw_price),
+            "target_price": _round_price(raw_price),
+            "assumption": str(sc_in.get("assumption") or "").strip(),
+        }
+
+    guardrail_notes: list[str] = []
+
+    # Determine Grade-Band Guardrails for Base Target upside (%)
+    if hard_veto:
+        min_up, max_up = -50.0, 0.0
+        band_label = "Hard Forensic Veto (<= 0% upside)"
+    elif final_score < 4.0:
+        min_up, max_up = -60.0, -5.0
+        band_label = f"{band} (<= -5%)"
+    elif final_score < 6.0:
+        min_up, max_up = -10.0, 15.0
+        band_label = f"{band} (-10% to +15%)"
+    elif final_score < 8.0:
+        min_up, max_up = 15.0, 55.0
+        band_label = f"{band} (+15% to +55%)"
+    else:
+        min_up, max_up = 35.0, 120.0
+        band_label = f"{band} (+35% to +120%)"
+
+    if effective_conf != "High" and max_up > 45.0:
+        max_up = 45.0
+        guardrail_notes.append(f"Data Confidence ({effective_conf}) caps Base Target upside at +45%.")
+
+    raw_base_price = scenarios["base"]["raw_target_price"]
+    raw_base_up = round(((raw_base_price / cur_price) - 1.0) * 100.0, 1)
+    adj_base_up = max(min_up, min(max_up, raw_base_up))
+    adj_base_price = _round_price(cur_price * (1.0 + adj_base_up / 100.0))
+
+    if abs(adj_base_up - raw_base_up) >= 0.5:
+        guardrail_notes.append(
+            f"Base target adjusted from {currency} {raw_base_price:g} ({raw_base_up:+.1f}%) "
+            f"to {currency} {adj_base_price:g} ({adj_base_up:+.1f}%) to stay consistent with {band_label}."
+        )
+    scenarios["base"]["target_price"] = adj_base_price
+
+    # Sanity ordering: strictly Bear < Base < Bull
+    bear_p = scenarios["bear"]["target_price"]
+    bull_p = scenarios["bull"]["target_price"]
+    if bear_p >= adj_base_price * 0.94:
+        bear_p = _round_price(max(cur_price * 0.25, adj_base_price * 0.80))
+        scenarios["bear"]["target_price"] = bear_p
+        guardrail_notes.append("Bear case normalized below Base target for realistic downside dispersion.")
+    if bull_p <= adj_base_price * 1.06:
+        bull_p = _round_price(min(cur_price * 2.80, adj_base_price * 1.25))
+        scenarios["bull"]["target_price"] = bull_p
+        guardrail_notes.append("Bull case normalized above Base target for realistic upside dispersion.")
+    if bull_p > cur_price * 2.80:
+        bull_p = _round_price(cur_price * 2.80)
+        scenarios["bull"]["target_price"] = bull_p
+        guardrail_notes.append("Bull case capped at +180% over 3 years to prevent extreme extrapolation.")
+
+    for key in ("bear", "base", "bull"):
+        p = scenarios[key]["target_price"]
+        scenarios[key]["upside_pct"] = round(((p / cur_price) - 1.0) * 100.0, 1)
+        scenarios[key]["implied_3y_cagr_pct"] = _implied_3y_cagr(cur_price, p)
+
+    bear_up = scenarios["bear"]["upside_pct"]
+    bull_up = scenarios["bull"]["upside_pct"]
+    rr_ratio = round(max(0.0, bull_up) / abs(bear_up), 2) if (bear_up is not None and bear_up < -1.0) else None
+
+    return {
+        "currency": currency,
+        "current_price": _round_price(cur_price),
+        "method": method,
+        "metric_name": metric_name,
+        "multiple_name": multiple_name,
+        "starting_metric_normalized": round(start_metric, 2) if start_metric is not None else None,
+        "normalization_note": str(tp.get("normalization_note") or "").strip(),
+        "scenarios": scenarios,
+        "raw_base_target": raw_base_price,
+        "base_target": scenarios["base"]["target_price"],
+        "base_upside_pct": scenarios["base"]["upside_pct"],
+        "base_implied_3y_cagr_pct": scenarios["base"]["implied_3y_cagr_pct"],
+        "risk_reward_ratio": rr_ratio,
+        "guardrail_notes": guardrail_notes,
+    }
+
+
 def compute_wf6_score(company_dir: Path) -> int:
     grade_path = company_dir / "06-investment-grade.json"
     if not grade_path.exists():
@@ -353,9 +510,10 @@ def compute_wf6_score(company_dir: Path) -> int:
     raw_score = round(weighted_sum, 2)
     final_score = raw_score
     caps: list[str] = []
+    hard_veto = forensic.get("hard_veto_triggered") is True
 
     # Rule 1: Hard Forensic Veto
-    if forensic.get("hard_veto_triggered") is True:
+    if hard_veto:
         if final_score > 4.0:
             final_score = 4.0
         reason = forensic.get("hard_veto_reason") or "Critical forensic red flag in Workflow 5"
@@ -377,12 +535,24 @@ def compute_wf6_score(company_dir: Path) -> int:
     final_score_rounded = round(final_score, 1)
     band = map_action_band(final_score_rounded)
 
+    # Rule 3: Deterministic 0-3 Year Target Price & Grade-Consistency Guardrails
+    tp_computed = compute_target_price_0_3y(
+        grade=grade,
+        ident=ident,
+        final_score=final_score_rounded,
+        band=band,
+        effective_conf=effective_conf,
+        hard_veto=hard_veto,
+    )
+
     grade["scorecard"] = scorecard
     grade["raw_weighted_score"] = round(raw_score, 1)
     grade["caps_applied"] = caps
     grade["final_score"] = final_score_rounded
     grade["action_band"] = band
     grade["data_confidence"] = effective_conf
+    if tp_computed is not None:
+        grade["target_price_0_3y"] = tp_computed
     save_json(grade_path, grade)
 
     summary = {
@@ -393,6 +563,12 @@ def compute_wf6_score(company_dir: Path) -> int:
         "final_score": final_score_rounded,
         "action_band": band,
         "data_confidence": effective_conf,
+        "target_price_0_3y": {
+            "base_target": tp_computed["base_target"],
+            "base_upside_pct": tp_computed["base_upside_pct"],
+            "base_implied_3y_cagr_pct": tp_computed["base_implied_3y_cagr_pct"],
+            "guardrail_notes": tp_computed["guardrail_notes"],
+        } if tp_computed else None,
     }
     print(json.dumps(summary, indent=2, ensure_ascii=False))
     return 0
