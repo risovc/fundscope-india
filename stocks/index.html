@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FundScope Stocks — 7-Workflow Fundamental &amp; Forensic Equity Research</title>
+  <meta name="description" content="Multi-market 0–3 year fundamental and forensic stock research: 3-year 3-statement extractions, qualitative peer analysis, 90-day news sentiment, under-reported filing insights, and weighted 1–10 investment grades." />
+  <link rel="canonical" href="https://invest.chakrabortty.in/stocks/" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../styles.css?v=20261228a" />
+  <link rel="stylesheet" href="./stocks.css?v=20261228a" />
+</head>
+<body>
+  <a href="#stocksMain" class="skip-link">Skip to main content</a>
+
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand-breadcrumb">
+        <a href="/" class="brand-home-btn" style="text-decoration:none" aria-label="FundScope home — Mutual Funds">
+          <span class="brand-mark" aria-hidden="true">F</span>
+          <span class="brand-name">FundScope</span>
+        </a>
+        <span class="crumb-sep" aria-hidden="true">/</span>
+        <span id="stocksBreadcrumb" class="crumb-section">STOCKS RESEARCH</span>
+      </div>
+
+      <nav class="top-nav" aria-label="Stocks Navigation">
+        <a class="nav-ext-link" href="/">Mutual Funds</a>
+        <span class="nav-divider" aria-hidden="true"></span>
+        <button id="navLibraryBtn" class="tab-btn active" type="button">Stock Library</button>
+        <button id="navReportBtn" class="tab-btn" type="button" hidden>Active Dossier</button>
+      </nav>
+
+      <div class="header-utilities">
+        <button id="btnPrintReport" class="util-btn" type="button" title="Print or save current view as PDF">Print / PDF</button>
+        <button id="btnThemeToggle" class="util-icon-btn" type="button" title="Toggle light / dark theme" aria-label="Toggle light or dark theme">&#9680;</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="stocksMain" class="main-container stocks-main">
+    <!-- ==================== LIBRARY + LAUNCHER VIEW ==================== -->
+    <div id="libraryView" class="stocks-stack">
+      <section class="doc-hero">
+        <div class="eyebrow-row">
+          <span class="status-pill"><span class="status-dot"></span>7-WORKFLOW EQUITY ENGINE</span>
+          <span class="meta-tag">INDIA NSE/BSE &middot; US NYSE/NASDAQ &middot; GLOBAL</span>
+          <span class="meta-tag">HORIZON: 0–3 YEARS MAX</span>
+        </div>
+        <h1 class="stocks-h1">Fundamental &amp; <em>Forensic</em> Stock Research</h1>
+        <p class="stocks-lead">Enter any listed company to run a 7-stage sequential research pipeline—company baseline, qualitative peer positioning, 90-day news sentiment, 3-year 3-statement extraction, under-reported forensic deep dive, and a weighted 1–10 investment grade.</p>
+      </section>
+
+      <!-- Live Research Launcher Card -->
+      <section class="stocks-card" aria-labelledby="launcherHeading">
+        <div class="stocks-card-head">
+          <div>
+            <div class="stocks-eyebrow"><span class="dot"></span>00 &middot; ON-DEMAND RESEARCH PIPELINE</div>
+            <h2 id="launcherHeading" class="stocks-h2">Analyze a <em>Listed Company</em></h2>
+          </div>
+          <span id="quotaPill" class="stocks-badge stocks-badge-blue">Checking daily quota&hellip;</span>
+        </div>
+
+        <div class="launcher-grid">
+          <div class="search-col">
+            <label class="stocks-label" for="companySearchInput">1. SEARCH &amp; CONFIRM COMPANY (NSE/BSE OR US TICKER)</label>
+            <div class="search-input-wrap">
+              <input id="companySearchInput" class="stocks-input" type="search" autocomplete="off"
+                placeholder="Type company name or symbol (e.g., Titan, Infosys, HDFC Bank, Apple)..." />
+              <span id="searchSpinner" class="search-hint" hidden>Searching&hellip;</span>
+            </div>
+            <div id="searchResults" class="search-dropdown" hidden role="listbox" aria-label="Matching companies"></div>
+          </div>
+
+          <div class="mode-col">
+            <label class="stocks-label" for="accountingModeSelect">2. ACCOUNTING MODE</label>
+            <select id="accountingModeSelect" class="stocks-select">
+              <option value="corporate">Corporate (Standard 3-Statement)</option>
+              <option value="bank_nbfc">Bank / NBFC (NIM, GNPA, CAR)</option>
+              <option value="insurance">Insurance (Combined Ratio, VNB)</option>
+              <option value="reit">REIT / InvIT (FFO, NDCF, LTV)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Confirmed Selection Strip -->
+        <div id="confirmedBox" class="confirmed-strip" hidden>
+          <div class="confirmed-info">
+            <span class="stocks-badge stocks-badge-green">CONFIRMED</span>
+            <strong id="confirmedName"></strong>
+            <span id="confirmedMeta" class="stocks-mono stocks-muted"></span>
+          </div>
+          <button id="btnClearSelection" class="util-btn" type="button">Change</button>
+        </div>
+
+        <!-- Turnstile + Submit Row -->
+        <div class="launcher-footer">
+          <div id="turnstileSection" class="turnstile-wrap">
+            <div id="turnstileMount"></div>
+            <span id="turnstileHint" class="stocks-mono stocks-muted"></span>
+          </div>
+          <div class="launcher-actions">
+            <button id="btnRunResearch" class="stocks-primary-btn" type="button" disabled>
+              Run 7-Workflow Research &rarr;
+            </button>
+          </div>
+        </div>
+
+        <div id="launcherMessage" class="stocks-alert" hidden></div>
+
+        <!-- Live Job Progress Panel -->
+        <div id="jobProgressPanel" class="job-panel" hidden>
+          <div class="job-head">
+            <div>
+              <div class="stocks-eyebrow"><span class="dot"></span>LIVE PIPELINE EXECUTION (GITHUB ACTIONS &rarr; CLOUDFLARE R2)</div>
+              <strong id="jobTitle">Running 7-workflow analysis&hellip;</strong>
+            </div>
+            <span id="jobStatusBadge" class="stocks-badge stocks-badge-blue">QUEUED</span>
+          </div>
+          <div id="jobStepsGrid" class="job-steps-grid"></div>
+          <div class="job-foot">
+            <span id="jobMessage" class="stocks-mono stocks-muted">Waiting for runner pickup (typically 15–30s)...</span>
+            <span id="jobElapsed" class="stocks-mono stocks-muted">0s</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Researched Companies Library -->
+      <section class="stocks-card" aria-labelledby="libraryHeading">
+        <div class="stocks-card-head">
+          <div>
+            <div class="stocks-eyebrow"><span class="dot"></span>01 &middot; PUBLISHED DOSSIERS</div>
+            <h2 id="libraryHeading" class="stocks-h2">Research <em>Library</em></h2>
+          </div>
+          <span id="libraryCount" class="meta-tag">Loading&hellip;</span>
+        </div>
+
+        <div class="controls-bar">
+          <input id="libSearch" class="stocks-input" type="search" placeholder="Filter library by company, ticker, exchange, or sector..." />
+          <div id="bandPills" class="pill-group" role="group" aria-label="Filter by Action Band">
+            <button class="pill-btn active" data-band="" type="button">All</button>
+            <button class="pill-btn" data-band="high conviction" type="button">High Conviction</button>
+            <button class="pill-btn" data-band="accumulate" type="button">Accumulate</button>
+            <button class="pill-btn" data-band="watch" type="button">Watch</button>
+            <button class="pill-btn" data-band="avoid" type="button">Avoid</button>
+          </div>
+          <select id="libSort" class="stocks-select" style="width:auto">
+            <option value="score">Sort: Highest Grade</option>
+            <option value="date">Sort: Most Recent</option>
+            <option value="name">Sort: Company A–Z</option>
+          </select>
+        </div>
+
+        <div class="table-wrap">
+          <table class="stocks-table">
+            <thead>
+              <tr>
+                <th>Company</th>
+                <th>Exchange</th>
+                <th>Sector</th>
+                <th class="num">Grade (0–3Y)</th>
+                <th>Action Band</th>
+                <th>3M Sentiment</th>
+                <th class="num">As Of</th>
+              </tr>
+            </thead>
+            <tbody id="libraryRows">
+              <tr><td colspan="7" class="stocks-muted">Loading researched companies&hellip;</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <!-- ==================== DOSSIER DETAIL VIEW ==================== -->
+    <div id="dossierView" class="stocks-stack" hidden>
+      <div class="dossier-topbar">
+        <button id="btnBackToLibrary" class="util-btn" type="button">&larr; Back to Stock Library</button>
+        <div class="dossier-subtabs" id="dossierTabs" role="tablist">
+          <button class="pill-btn active" data-dtab="d-summary" type="button">Consolidated 1-Pager</button>
+          <button class="pill-btn" data-dtab="d-wf1" type="button">1. Identify</button>
+          <button class="pill-btn" data-dtab="d-wf2" type="button">2. Peers</button>
+          <button class="pill-btn" data-dtab="d-wf3" type="button">3. 3M News</button>
+          <button class="pill-btn" data-dtab="d-wf4" type="button">4. Financials</button>
+          <button class="pill-btn" data-dtab="d-wf5" type="button">5. Forensics</button>
+          <button class="pill-btn" data-dtab="d-wf6" type="button">6. Grade</button>
+        </div>
+      </div>
+
+      <div id="dossierRoot" class="stocks-stack"></div>
+    </div>
+
+    <footer class="stocks-footer">
+      <span><strong>Disclaimer:</strong> For informational and educational research purposes only. Not personalized investment advice or SEBI-registered research recommendations.</span>
+      <span class="stocks-mono">FUNDSCOPE STOCKS &middot; CLOUDFLARE R2 + GITHUB ACTIONS</span>
+    </footer>
+  </main>
+
+  <script src="./stocks.js?v=20261228a"></script>
+</body>
+</html>

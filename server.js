@@ -81,6 +81,46 @@ async function handleApiMf(reqUrl, res) {
   }
 }
 
+function handleApiStocks(reqUrl, res) {
+  const file = (reqUrl.searchParams.get('file') || '').trim();
+  const slug = (reqUrl.searchParams.get('slug') || '').trim().toLowerCase();
+  if (file === 'config') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({
+      turnstileSiteKey: process.env.TURNSTILE_SITE_KEY || '',
+      dailyLimit: Number(process.env.STOCKS_DAILY_CAP) || 10,
+      dailyUsed: 0,
+      dailyRemaining: Number(process.env.STOCKS_DAILY_CAP) || 10,
+      liveEnabled: false,
+    }));
+    return;
+  }
+  let target = '';
+  if (file === 'index.json') {
+    target = path.join(ROOT, 'data', 'stocks', 'index.json');
+  } else if (slug && /^[a-z0-9-]{2,64}$/.test(slug)) {
+    target = path.join(ROOT, 'data', 'stocks', slug, 'bundle.json');
+  } else {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Invalid stocks query' }));
+    return;
+  }
+  fs.stat(target, (err, st) => {
+    if (err || !st.isFile()) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Stock dossier not found locally' }));
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': st.size,
+      'X-FundScope-Source': 'local-dev',
+      'Connection': 'close',
+    });
+    fs.createReadStream(target).pipe(res);
+  });
+}
+
 const server = http.createServer((req, res) => {
   const reqUrl = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
   if (reqUrl.pathname === '/api/universe') {
@@ -89,6 +129,10 @@ const server = http.createServer((req, res) => {
   }
   if (reqUrl.pathname === '/api/mf') {
     handleApiMf(reqUrl, res);
+    return;
+  }
+  if (reqUrl.pathname === '/api/stocks') {
+    handleApiStocks(reqUrl, res);
     return;
   }
 
@@ -101,6 +145,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (relPath === '/') relPath = '/index.html';
+  else if (relPath === '/stocks' || relPath === '/stocks/') relPath = '/stocks/index.html';
   const safePath = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
   const rootResolved = path.resolve(ROOT);
   const fullPath = path.resolve(rootResolved, safePath.replace(/^[/\\]+/, ''));

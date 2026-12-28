@@ -33,6 +33,7 @@ jobs:
           node --check charts.js
           node --check app.js
           node --check server.js
+          node --check stocks/stocks.js
 
       - name: Run quant engine unit tests
         run: node tests/verify_engine.js

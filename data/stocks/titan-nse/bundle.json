@@ -1,0 +1,1226 @@
+{
+  "schema_version": "1.0",
+  "slug": "titan-nse",
+  "generated_at": "2026-12-28T10:32:00Z",
+  "wf1": {
+    "schema_version": "1.0",
+    "as_of_date": "2026-12-28",
+    "company_name": "Titan Company Limited",
+    "legal_name": "Titan Company Limited",
+    "slug": "titan-nse",
+    "founders": [
+      "Xerxes Desai (Founding Managing Director)",
+      "Tata Group & TIDCO (Joint Venture Promoters)"
+    ],
+    "founded_year": 1984,
+    "headquarters": "Bengaluru, Karnataka, India (Registered Office: Hosur, Tamil Nadu)",
+    "country": "India",
+    "primary_exchange": "NSE",
+    "ticker": "TITAN.NS",
+    "exchange_symbol": "TITAN",
+    "secondary_listings": [
+      {
+        "exchange": "BSE",
+        "ticker": "500114"
+      }
+    ],
+    "reporting_currency": "INR",
+    "unit_scale": "INR Crores",
+    "accounting_mode": "corporate",
+    "sector": "Consumer Discretionary",
+    "industry": "Jewellery, Watches & Lifestyle Retail",
+    "business_summary": "India's largest organized lifestyle and jewellery retailer (Tata Group & TIDCO joint venture). Flagship brands span Jewellery (Tanishq, Mia, Zoya, CaratLane, plus Damas in GCC), Watches & Wearables (Titan, Fastrack, Sonata, Xylys), EyeCare (Titan Eye+), Fragrances/Accessories (Skinn, Fastrack), Indian Dress Wear (Taneira), and Precision Engineering (TEAL).",
+    "price_at_research": {
+      "value": 4782.0,
+      "currency": "INR",
+      "date": "2026-12-28"
+    },
+    "market_cap": {
+      "value": 424504,
+      "currency": "INR",
+      "unit": "INR Crores",
+      "display": "₹4,24,504 Cr"
+    },
+    "latest_annual_revenue": {
+      "value": 87584,
+      "currency": "INR",
+      "unit": "INR Crores",
+      "fiscal_year": "FY2026",
+      "display": "₹87,584 Cr (FY2026)"
+    },
+    "profit_margin_pct": 5.79,
+    "valuation_snapshot": {
+      "pe_ttm": 59.7,
+      "pb": 23.2,
+      "ev_ebitda": 38.6,
+      "dividend_yield_pct": 0.31,
+      "pe_5y_median": 81.7
+    },
+    "data_confidence": "High",
+    "sources": [
+      {
+        "title": "Titan Company Limited Annual Report FY2025-26 (NSE Filing)",
+        "url": "https://nsearchives.nseindia.com/annual_reports/AR_29549_TITAN_2025_2026_A_11906853_03072026125809.pdf",
+        "tier": 1,
+        "accessed": "2026-12-28"
+      },
+      {
+        "title": "Screener.in — Titan Company Ltd (Consolidated)",
+        "url": "https://www.screener.in/company/TITAN/consolidated/",
+        "tier": 2,
+        "accessed": "2026-12-28"
+      },
+      {
+        "title": "Value Research Online — Titan Historical P/E & P/B",
+        "url": "https://www.valueresearchonline.com/stocks/44883/titan-company-ltd/",
+        "tier": 3,
+        "accessed": "2026-12-28"
+      },
+      {
+        "title": "Nuvama Wealth — Titan Valuation Summary",
+        "url": "https://www.nuvamawealth.com/stocks/TITAN-share-price-NSE",
+        "tier": 3,
+        "accessed": "2026-12-28"
+      }
+    ]
+  },
+  "wf2": {
+    "schema_version": "1.0",
+    "as_of_date": "2026-12-28",
+    "company_name": "Titan Company Limited",
+    "ticker": "TITAN.NS",
+    "peers": [
+      {
+        "name": "Kalyan Jewellers India Limited",
+        "ticker": "KALYANKJIL.NS",
+        "exchange": "NSE",
+        "headquarters": "Thrissur, Kerala, India",
+        "business_model_overlap": "Organized pan-India and Middle East (GCC) retail jewellery chain selling gold, diamond, and wedding jewellery through company-owned and asset-light franchise (FOCO) showrooms.",
+        "key_differences": "Pure-play jewellery focus with no watches, eyewear, or precision engineering divisions. Relies heavily on aggressive FOCO store expansion and regional brand ambassadors rather than a Tata-backed multi-category lifestyle ecosystem.",
+        "competitive_edge_vs_subject": "Faster franchise-led rollout in Tier-2/3 markets and deeper traditional South India wedding penetration; trails Titan in brand trust premium, studded jewellery share, and non-jewellery earnings diversification.",
+        "threat_level": "High"
+      },
+      {
+        "name": "Malabar Gold & Diamonds",
+        "ticker": "Unlisted",
+        "exchange": "Private",
+        "headquarters": "Kozhikode, Kerala, India",
+        "business_model_overlap": "Large-scale omnichannel gold and diamond jewellery retailer spanning India, the GCC, North America, and Southeast Asia—directly competing with Tanishq in India and with Damas/Tanishq across the Gulf.",
+        "key_differences": "Privately held global powerhouse with a substantial GCC and international retail base built earlier than Titan's Damas acquisition. Emphasizes 'One India One Gold Rate' transparent pricing and high-volume wedding bullion sales.",
+        "competitive_edge_vs_subject": "Stronger established Middle East retail footprint and competitive gold pricing perception; lacks Titan's public-market access, Tata governance aura, and diversified watches/eyewear/TEAL portfolio.",
+        "threat_level": "High"
+      },
+      {
+        "name": "Senco Gold Limited",
+        "ticker": "SENCO.NS",
+        "exchange": "NSE",
+        "headquarters": "Kolkata, West Bengal, India",
+        "business_model_overlap": "Organized gold and diamond jewellery retailer operating via owned and franchise showrooms with a strong mix of lightweight everyday and bridal jewellery (competing with Tanishq and Mia).",
+        "key_differences": "Historically concentrated in East and North-East India with heritage karigar craftsmanship focused on lower-ticket, lighter-weight designs rather than Titan's nationwide high-value solitaire and luxury Zoya positioning.",
+        "competitive_edge_vs_subject": "Stronger regional cultural affinity and lightweight jewellery design edge in East India; significantly smaller national scale, marketing firepower, and omnichannel loyalty ecosystem.",
+        "threat_level": "Medium"
+      },
+      {
+        "name": "BlueStone Jewellery & Lifestyle Limited",
+        "ticker": "BLUESTONE.NS",
+        "exchange": "NSE",
+        "headquarters": "Bengaluru, Karnataka, India",
+        "business_model_overlap": "Digital-first, omnichannel contemporary and studded diamond jewellery retailer targeting younger urban consumers—competing directly with Titan's CaratLane and Mia brands.",
+        "key_differences": "Pure-play modern/daily-wear studded jewellery specialist with an integrated design-to-store tech stack and no legacy plain-gold wedding bullion or watches/eyewear business.",
+        "competitive_edge_vs_subject": "Agile digital-native customer acquisition and modern design cadence; lacks CaratLane's Tata/Tanishq supply-chain backing, retail scale, and Titan's Encircle loyalty cross-sell.",
+        "threat_level": "Medium"
+      },
+      {
+        "name": "P N Gadgil Jewellers Limited",
+        "ticker": "PNGJL.NS",
+        "exchange": "NSE",
+        "headquarters": "Pune, Maharashtra, India",
+        "business_model_overlap": "Legacy regional organized jewellery retailer selling traditional gold, bridal, and studded jewellery through owned and franchise outlets.",
+        "key_differences": "Deeply anchored in Maharashtra (established 1832) with selective expansion outside its home state and into diaspora markets, contrasting with Titan's pan-India national brand footprint.",
+        "competitive_edge_vs_subject": "Multi-generational trust and traditional Maharashtrian bridal design dominance in its core cluster; limited national reach and absence of multi-category lifestyle brands.",
+        "threat_level": "Low"
+      }
+    ],
+    "positioning_summary": "Titan sits at the apex of India's organized jewellery retail market (~8.5% national share via 3,758+ group stores as of Sep 2026), anchored by unmatched Tata-backed trust, high gold-exchange penetration (>50%), a 49M+ member Encircle loyalty engine, and a multi-brand architecture spanning mass-premium everyday wear (CaratLane, Mia), bridal/flagship (Tanishq), luxury (Zoya), and GCC scale (Damas). Over the next 0–3 years, Titan's sharpest competitive pressure comes from aggressive FOCO-led regional expansion by Kalyan Jewellers and Malabar Gold in wedding/GCC markets and digital-native studded competition from BlueStone, while its secondary profit engines (Watches, EyeCare, TEAL) provide lifestyle diversification no pure-play jeweller replicates.",
+    "sources": [
+      {
+        "title": "Titan Company Limited Annual Report FY2025-26",
+        "url": "https://nsearchives.nseindia.com/annual_reports/AR_29549_TITAN_2025_2026_A_11906853_03072026125809.pdf",
+        "tier": 1,
+        "accessed": "2026-12-28"
+      },
+      {
+        "title": "Screener.in — Titan Peers & Industry Classification",
+        "url": "https://www.screener.in/company/TITAN/consolidated/",
+        "tier": 2,
+        "accessed": "2026-12-28"
+      },
+      {
+        "title": "India Jewelry Market Share & Major Players (Ken Research)",
+        "url": "https://www.kenresearch.com/industry-reports/india-jewelry-market",
+        "tier": 3,
+        "accessed": "2026-12-28"
+      }
+    ]
+  },
+  "wf3": {
+    "schema_version": "1.0",
+    "as_of_date": "2026-12-28",
+    "company_name": "Titan Company Limited",
+    "ticker": "TITAN.NS",
+    "window_start_date": "2026-09-29",
+    "window_end_date": "2026-12-28",
+    "overall_sentiment": "Mixed",
+    "sentiment_summary": "Operational momentum remained strong across Q2 FY27 (ex-bullion income +25% YoY, studded jewellery +32%, Watches EBIT +73% YoY, Canada expansion), driving analyst optimism relative to smaller jewellers. However, overall 3-month sentiment is tempered to Mixed due to headline profit distortion from one-offs (₹536 Cr customs-duty gain + ₹671 Cr Damas put-option credit), gold-price volatility pressuring jewellery stocks in mid-December, and active debt refinancing (₹2,000 Cr CP redemption alongside ₹2,500 Cr NCD private placement).",
+    "dominant_narratives": [
+      "Strong Q2 FY27 operational beat led by 24% jewellery growth, 32% studded jewellery surge, and 21.9% Watches EBIT margin",
+      "One-off profit boosts from gold customs-duty inventory gains (~₹536 Cr consolidated) and Damas put-option liability remeasurement (₹671 Cr)",
+      "Gold price volatility in December hurting smaller jewellers while analysts favor Titan's scale",
+      "₹2,500 Cr CRISIL AAA unsecured NCD fundraising following ₹2,000 Cr commercial paper redemption",
+      "Management pivot from gold-price-led growth to buyer-count growth and international expansion (Canada subsidiary, North America/GCC)"
+    ],
+    "items": [
+      {
+        "date": "2026-12-14",
+        "headline": "Titan Company completes allotment of CRISIL AAA-rated unsecured NCDs (₹2,275–2,500 Cr issue)",
+        "category": "Product/Operations",
+        "sentiment": "Mixed",
+        "summary": "Following its Dec 11 finalization of a ₹2,500 Cr private placement across three series (2- and 3-year maturities), Titan allotted unsecured AAA (Stable) NCDs on Dec 14; shares slipped briefly as the market focused on higher long-term debt obligations without disclosed end-use.",
+        "source_name": "The Economic Times / BusinessLine",
+        "url": "https://m.economictimes.com/markets/bonds/titan-company-to-raise-rs-2500-crore-through-ncds/articleshow/136680354.cms"
+      },
+      {
+        "date": "2026-12-11",
+        "headline": "Jewellery stocks slide on gold price volatility; BofA highlights Titan's resilience vs. smaller rivals",
+        "category": "Macro/Sector",
+        "sentiment": "Mixed",
+        "summary": "Gold extending losses pulled Kalyan Jewellers, Titan, and PC Jeweller lower on Dec 11, though BofA noted gold volatility disproportionately hurts smaller jewellers and raised its target view on Titan.",
+        "source_name": "The Economic Times / NDTV Profit",
+        "url": "https://www.tradingview.com/news/cnbctv:a1484d451094b:0/"
+      },
+      {
+        "date": "2026-12-10",
+        "headline": "Titan Company redeems ₹2,000 crore commercial papers on schedule",
+        "category": "Product/Operations",
+        "sentiment": "Positive",
+        "summary": "Completed timely redemption of ₹2,000 crore in short-term commercial papers, replacing rolling short-term paper with longer-tenor 2–3 year NCD funding.",
+        "source_name": "ScanX Trade / Exchange Filing",
+        "url": "https://www.angelone.in/news/stocks/titan-company-raises-2-500-crore-through-private-placement-of-ncds-in-3-series"
+      },
+      {
+        "date": "2026-11-11",
+        "headline": "Q2 FY27 earnings call flags one-offs and shift toward buyer-count growth",
+        "category": "Earnings",
+        "sentiment": "Mixed",
+        "summary": "Transcript confirmed ₹490 Cr Titan Jewellery + ₹46 Cr CaratLane customs-duty gains and the ₹671 Cr Damas put-option liability reassessment, while management emphasized driving buyer growth as gold-price tailwinds moderate.",
+        "source_name": "NSE Filing / Prysm",
+        "url": "https://prysmai.in/news/titan-company-limited-q2-fy27-earnings-call-transcript-released"
+      },
+      {
+        "date": "2026-11-05",
+        "headline": "Q2 FY27 results: Consolidated PAT doubles to ₹2,393 Cr; ex-bullion income rises 25% YoY",
+        "category": "Earnings",
+        "sentiment": "Positive",
+        "summary": "Consolidated total income ex-bullion grew 25% YoY to ₹20,533 Cr; adjusted PAT (ex-Damas fair-value gain) jumped 54% to ₹1,722 Cr. Watches delivered 27% growth and 21.9% EBIT margin; EyeCare grew 28% YoY.",
+        "source_name": "Kotak Neo / Upstox",
+        "url": "https://www.kotakneo.com/news/stocks/titan-q2-fy27-results-put-share-price-in-focus/"
+      },
+      {
+        "date": "2026-11-05",
+        "headline": "Noel N. Tata retires as Vice Chairman; Board approves PwC as next statutory auditor",
+        "category": "Management",
+        "sentiment": "Mixed",
+        "summary": "Noel N. Tata retired effective Nov 12, 2026 per Tata Group governance age guidelines. The Board also approved Price Waterhouse Chartered Accountants LLP as statutory auditors for 5 years starting at the 2027 AGM (replacing BSR & Co. LLP).",
+        "source_name": "Blacklitt / Exchange Filing",
+        "url": "https://blacklitt.com/insights/titan-company-q2-fy27-results"
+      },
+      {
+        "date": "2026-10-28",
+        "headline": "Titan incorporates wholly owned subsidiary Titan Company Canada Inc.",
+        "category": "M&A",
+        "sentiment": "Positive",
+        "summary": "Formally expanded its North American corporate structure following 41% YoY revenue growth across Tanishq, Mia, and CaratLane in North America during Q2 FY27.",
+        "source_name": "Blacklitt / Exchange Filing",
+        "url": "https://blacklitt.com/insights/titan-company-q2-fy27-results"
+      },
+      {
+        "date": "2026-10-07",
+        "headline": "Q2 FY27 business update: 25% overall revenue growth; retail network hits 3,758 stores",
+        "category": "Product/Operations",
+        "sentiment": "Positive",
+        "summary": "Preliminary quarterly update highlighted 21% domestic jewellery growth, 28% EyeCare growth, and continued store rollout reaching 3,758 group outlets as of Sep 30, 2026.",
+        "source_name": "Business Standard",
+        "url": "https://www.business-standard.com/companies/news/titan-reports-25-revenue-growth-in-q2fy27-jewellery-sales-up-21-126100700563_1.html"
+      }
+    ]
+  },
+  "wf4": {
+    "schema_version": "1.0",
+    "as_of_date": "2026-12-28",
+    "company_name": "Titan Company Limited",
+    "ticker": "TITAN.NS",
+    "accounting_mode": "corporate",
+    "basis": "Consolidated",
+    "reporting_currency": "INR",
+    "unit_scale": "INR Crores",
+    "fiscal_years": [
+      "FY2024",
+      "FY2025",
+      "FY2026"
+    ],
+    "latest_interim_period": "H1 FY2027 (Sep 2026)",
+    "statements": {
+      "balance_sheet": {
+        "total_assets": {
+          "label": "Total Assets",
+          "values": {
+            "FY2024": 31547,
+            "FY2025": 40645,
+            "FY2026": 60561,
+            "H1 FY2027 (Sep 2026)": 71806
+          }
+        },
+        "total_liabilities": {
+          "label": "Total Liabilities",
+          "values": {
+            "FY2024": 22154,
+            "FY2025": 29021,
+            "FY2026": 44858,
+            "H1 FY2027 (Sep 2026)": 53543
+          }
+        },
+        "total_equity": {
+          "label": "Total Shareholders' Equity",
+          "values": {
+            "FY2024": 9393,
+            "FY2025": 11624,
+            "FY2026": 15703,
+            "H1 FY2027 (Sep 2026)": 18263
+          }
+        },
+        "cash_and_equivalents": {
+          "label": "Cash & Liquid Investments (FY26 per CRISIL)",
+          "values": {
+            "FY2024": null,
+            "FY2025": null,
+            "FY2026": 3828,
+            "H1 FY2027 (Sep 2026)": null
+          }
+        },
+        "accounts_receivable": {
+          "label": "Trade Receivables (FY26 per Annual Report)",
+          "values": {
+            "FY2024": null,
+            "FY2025": null,
+            "FY2026": 916,
+            "H1 FY2027 (Sep 2026)": null
+          }
+        },
+        "inventory": {
+          "label": "Inventories (Sep 2026 per H1 FY27 Filing)",
+          "values": {
+            "FY2024": null,
+            "FY2025": null,
+            "FY2026": 42743,
+            "H1 FY2027 (Sep 2026)": 50861
+          }
+        },
+        "ppe_net": {
+          "label": "Fixed Assets (Net PP&E + Right-of-Use / Intangibles)",
+          "values": {
+            "FY2024": 3709,
+            "FY2025": 4062,
+            "FY2026": 6878,
+            "H1 FY2027 (Sep 2026)": 7159
+          }
+        },
+        "cwip": {
+          "label": "Capital Work-in-Progress (CWIP)",
+          "values": {
+            "FY2024": 97,
+            "FY2025": 105,
+            "FY2026": 163,
+            "H1 FY2027 (Sep 2026)": 142
+          }
+        },
+        "goodwill_and_intangibles": {
+          "label": "Goodwill (Consolidated)",
+          "values": {
+            "FY2024": null,
+            "FY2025": null,
+            "FY2026": 726,
+            "H1 FY2027 (Sep 2026)": null
+          }
+        },
+        "investments": {
+          "label": "Investments",
+          "values": {
+            "FY2024": 2345,
+            "FY2025": 1988,
+            "FY2026": 3506,
+            "H1 FY2027 (Sep 2026)": 2672
+          }
+        },
+        "total_debt": {
+          "label": "Total Borrowings (incl. Lease Liabilities & Gold-on-Loan classification)",
+          "values": {
+            "FY2024": 15528,
+            "FY2025": 20777,
+            "FY2026": 30621,
+            "H1 FY2027 (Sep 2026)": 27638
+          }
+        },
+        "other_liabilities": {
+          "label": "Other Liabilities (Trade Payables, Customer Advances, Put Option)",
+          "values": {
+            "FY2024": 6626,
+            "FY2025": 8244,
+            "FY2026": 14237,
+            "H1 FY2027 (Sep 2026)": 25905
+          }
+        },
+        "other_assets": {
+          "label": "Other Assets (Inventory, Cash, Receivables, Tax Assets)",
+          "values": {
+            "FY2024": 25396,
+            "FY2025": 34490,
+            "FY2026": 50014,
+            "H1 FY2027 (Sep 2026)": 61833
+          }
+        },
+        "retained_earnings": {
+          "label": "Reserves & Surplus",
+          "values": {
+            "FY2024": 9304,
+            "FY2025": 11535,
+            "FY2026": 15614,
+            "H1 FY2027 (Sep 2026)": 18174
+          }
+        }
+      },
+      "income_statement": {
+        "revenue": {
+          "label": "Revenue from Operations (Sales)",
+          "values": {
+            "FY2024": 51084,
+            "FY2025": 60456,
+            "FY2026": 87584
+          }
+        },
+        "ebitda": {
+          "label": "Operating Profit (EBITDA)",
+          "values": {
+            "FY2024": 5292,
+            "FY2025": 5694,
+            "FY2026": 8357
+          }
+        },
+        "depreciation_amortization": {
+          "label": "Depreciation & Amortization",
+          "values": {
+            "FY2024": 584,
+            "FY2025": 693,
+            "FY2026": 826
+          }
+        },
+        "operating_income": {
+          "label": "Operating Income (EBIT = EBITDA - D&A)",
+          "values": {
+            "FY2024": 4708,
+            "FY2025": 5001,
+            "FY2026": 7531
+          }
+        },
+        "other_income": {
+          "label": "Other Income",
+          "values": {
+            "FY2024": 534,
+            "FY2025": 487,
+            "FY2026": 450
+          }
+        },
+        "interest_expense": {
+          "label": "Finance Costs (Interest)",
+          "values": {
+            "FY2024": 619,
+            "FY2025": 953,
+            "FY2026": 1180
+          }
+        },
+        "pretax_income": {
+          "label": "Profit Before Tax (PBT)",
+          "values": {
+            "FY2024": 4623,
+            "FY2025": 4535,
+            "FY2026": 6801
+          }
+        },
+        "tax_expense": {
+          "label": "Income Tax Expense (derived from PBT - Net Profit)",
+          "values": {
+            "FY2024": 1127,
+            "FY2025": 1198,
+            "FY2026": 1728
+          }
+        },
+        "net_income": {
+          "label": "Net Profit (PAT)",
+          "values": {
+            "FY2024": 3496,
+            "FY2025": 3337,
+            "FY2026": 5073
+          }
+        },
+        "diluted_eps": {
+          "label": "EPS (INR)",
+          "values": {
+            "FY2024": 39.38,
+            "FY2025": 37.59,
+            "FY2026": 57.14
+          }
+        }
+      },
+      "cash_flow": {
+        "operating_cash_flow": {
+          "label": "Cash Flow from Operating Activities (OCF)",
+          "values": {
+            "FY2024": 1695,
+            "FY2025": -541,
+            "FY2026": 5590
+          }
+        },
+        "capex": {
+          "label": "Capital Expenditure (OCF - FCF derived)",
+          "values": {
+            "FY2024": 671,
+            "FY2025": 470,
+            "FY2026": 877
+          }
+        },
+        "free_cash_flow": {
+          "label": "Free Cash Flow (FCF)",
+          "values": {
+            "FY2024": 1024,
+            "FY2025": -1011,
+            "FY2026": 4713
+          }
+        },
+        "investing_cash_flow": {
+          "label": "Cash Flow from Investing Activities",
+          "values": {
+            "FY2024": -189,
+            "FY2025": 546,
+            "FY2026": -2965
+          }
+        },
+        "financing_cash_flow": {
+          "label": "Cash Flow from Financing Activities",
+          "values": {
+            "FY2024": -1329,
+            "FY2025": -7,
+            "FY2026": -2159
+          }
+        }
+      },
+      "sector_metrics": {},
+      "standalone_comparison": {
+        "available": true,
+        "fiscal_year": "FY2026",
+        "consolidated": {
+          "revenue": 87584,
+          "net_income": 5073,
+          "total_debt": 30621,
+          "operating_cash_flow": 5590,
+          "total_assets": 60561
+        },
+        "standalone": {
+          "revenue": 77554,
+          "net_income": 4630,
+          "total_debt": 23009,
+          "operating_cash_flow": 4865,
+          "total_assets": 53617
+        }
+      },
+      "footnote_highlights": [
+        {
+          "note_ref": "Borrowings / Hedge Note",
+          "topic": "Gold on Loan (Gold Metal Loans)",
+          "figures": "₹7,590 Cr (FY2025) → ₹13,378 Cr (FY2026) → ₹12,278 Cr (Sep 2026)",
+          "detail": "CRISIL treats gold-on-loan as short-term debt; trade payables for gold-on-loan are designated as fair-value hedges against gold inventory."
+        },
+        {
+          "note_ref": "Business Combinations / Damas",
+          "topic": "Damas LLC Goodwill, Loss & Put-Option Liability",
+          "figures": "Goodwill ₹599 Cr (of ₹726 Cr total); Loss ₹41 Cr (Jan–Mar 2026); Put Option ₹1,668 Cr (exercisable Dec 31, 2029)",
+          "detail": "Unspecified EBITDA-multiple deferred consideration disclosed; in Q2 FY27 the put-option liability was remeasured down generating a ₹671 Cr non-cash P&L credit."
+        },
+        {
+          "note_ref": "Revenue Breakdown / KAM",
+          "topic": "Low-Margin Gold-Ingot / Bullion Sales",
+          "figures": "₹1,355 Cr (FY2021) → ₹9,960 Cr (FY2026)",
+          "detail": "Revenue recognition remains a standing Key Audit Matter since FY2018-19 due to transaction volume and varied contractual terms."
+        },
+        {
+          "note_ref": "Leases (Ind AS 116)",
+          "topic": "Non-Current Lease Liabilities",
+          "figures": "₹2,142 Cr (FY2026) vs ₹1,943 Cr (FY2025)",
+          "detail": "Long-term store lease obligations across 3,758 group outlets (Sep 2026)."
+        },
+        {
+          "note_ref": "Contingent Liabilities / Regulatory",
+          "topic": "CaratLane ED Show Cause Notice & Disputed Statutory Dues",
+          "figures": "SCN dated Mar 28, 2022 (FDI allegations 2011–2014); ~₹10.16 Cr/AY disputed tax dues (FY25 AR)",
+          "detail": "Open regulatory contingent watch items; no material balance sheet provision disclosed."
+        },
+        {
+          "note_ref": "H1 FY2027 Interim Cash Flow",
+          "topic": "Pre-Festive Working Capital Swing",
+          "figures": "H1 FY27 OCF: -₹11,177 Cr (vs +₹3,444 Cr H1 FY26); Inventory +₹8,118 Cr to ₹50,861 Cr",
+          "detail": "Gold-on-loan reduced by ₹3,792 Cr while short-term borrowings/CPs increased sharply ahead of Q3 festive season."
+        }
+      ]
+    },
+    "positive_points": [
+      {
+        "title": "Explosive 3-Year Top-Line Compounding",
+        "detail": "Consolidated revenue surged +71.5% from FY2024 to FY2026, led by a landmark +44.9% leap in FY2026.",
+        "evidence": "Income Statement: Sales rose from ₹51,084 Cr (FY2024) → ₹60,456 Cr (FY2025) → ₹87,584 Cr (FY2026)."
+      },
+      {
+        "title": "Sharp FY2026 Operating & Free Cash Flow Rebound",
+        "detail": "After working-capital absorption turned FY2025 cash flow negative, FY2026 delivered strong cash generation well above capital expenditure.",
+        "evidence": "Cash Flow Statement: OCF rebounded from -₹541 Cr (FY2025) to +₹5,590 Cr (FY2026); FCF reached ₹4,713 Cr."
+      },
+      {
+        "title": "Strong Return on Equity & Capital Efficiency",
+        "detail": "High-30s ROE in FY2026 reflects powerful operating leverage and disciplined store payback.",
+        "evidence": "Screener.in / Statements: FY2026 Net Profit of ₹5,073 Cr on ₹15,703 Cr equity yields >32% ending ROE (37.7% avg ROE per Screener)."
+      },
+      {
+        "title": "Minimal Capital Expenditure Intensity",
+        "detail": "Asset-light franchise (FOCO/L1/L2) expansion keeps Capex under 1.5% of sales even during rapid store additions.",
+        "evidence": "Cash Flow Statement: Capex was ₹671 Cr (FY2024), ₹470 Cr (FY2025), and ₹877 Cr (FY2026) — ~1.0% of FY2026 revenue."
+      }
+    ],
+    "negative_points": [
+      {
+        "title": "Borrowings Nearly Doubled in Two Years",
+        "detail": "Debt-funded acquisitions (CaratLane buyout in FY24, Damas in FY26) and higher gold-price working capital expanded leverage rapidly.",
+        "evidence": "Balance Sheet: Consolidated borrowings climbed +97.2% from ₹15,528 Cr (FY2024) to ₹20,777 Cr (FY2025) to ₹30,621 Cr (FY2026)."
+      },
+      {
+        "title": "Finance Costs Surged +90.6% Over Two Years",
+        "detail": "Higher debt balances and elevated funding costs consumed a growing share of EBIT.",
+        "evidence": "Income Statement: Interest expense jumped from ₹619 Cr (FY2024) to ₹953 Cr (FY2025) to ₹1,180 Cr (FY2026)."
+      },
+      {
+        "title": "Operating Profit Margin Compressed vs. FY2024",
+        "detail": "EBITDA margin stepped down from 10.4% in FY2024 to 9.4%–9.5% in FY2025–FY2026 due to competitive pricing and higher low-margin bullion mix.",
+        "evidence": "Income Statement: EBITDA margin moved 10.36% (FY2024) → 9.42% (FY2025) → 9.54% (FY2026)."
+      },
+      {
+        "title": "Inventory-Heavy Balance Sheet & Negative FY2025 Cash Flow",
+        "detail": "Jewellery retail scale plus rising gold prices require massive inventory funding, producing lumpy operating cash flows (negative in FY2025 and H1 FY2027).",
+        "evidence": "Balance Sheet / Cash Flow: Total Assets nearly doubled (₹31,547 Cr → ₹60,561 Cr) and OCF swung +₹1,695 Cr → -₹541 Cr → +₹5,590 Cr."
+      }
+    ],
+    "data_confidence": "High",
+    "data_gaps": [
+      "Screener.in public consolidated table aggregates Current Assets/Liabilities, Cash, Receivables, and Inventory into Other Assets/Liabilities; FY2024–FY2025 exact cash/receivables/inventory splits and cash taxes paid are left null (FY2026/Sep 2026 footnotes pulled from ICRA/CRISIL/AR extracts)."
+    ],
+    "sources": [
+      {
+        "title": "Titan Company Limited Annual Report FY2025-26 (NSE)",
+        "url": "https://nsearchives.nseindia.com/annual_reports/AR_29549_TITAN_2025_2026_A_11906853_03072026125809.pdf",
+        "tier": 1,
+        "filing_type": "Annual Report",
+        "accessed": "2026-12-28"
+      },
+      {
+        "title": "ICRA Rating Rationale — Titan Company Ltd (Nov 25, 2026)",
+        "url": "https://www.icra.in/Rating/ShowRationalReportFilePdfViewer/147117",
+        "tier": 1,
+        "filing_type": "Credit Rating Rationale",
+        "accessed": "2026-12-28"
+      },
+      {
+        "title": "CRISIL Rating Rationale — Titan Company Ltd (Sep 23, 2026)",
+        "url": "https://www.crisil.com/mnt/winshare/Ratings/RatingList/RatingDocs/TitanCompanyLimited_September%2023_%202026_RR_405400.html",
+        "tier": 1,
+        "filing_type": "Credit Rating Rationale",
+        "accessed": "2026-12-28"
+      },
+      {
+        "title": "Screener.in — Titan Company Ltd (Consolidated & Standalone)",
+        "url": "https://www.screener.in/company/TITAN/consolidated/",
+        "tier": 2,
+        "filing_type": "Structured Statements",
+        "accessed": "2026-12-28"
+      }
+    ]
+  },
+  "wf4b": {
+    "schema_version": "1.0",
+    "company_name": "Titan Company Limited",
+    "ticker": "TITAN.NS",
+    "accounting_mode": "corporate",
+    "basis": "Consolidated",
+    "fiscal_years": [
+      "FY2024",
+      "FY2025",
+      "FY2026"
+    ],
+    "latest_interim_period": "H1 FY2027 (Sep 2026)",
+    "balance_sheet_identity_checks": {
+      "FY2024": {
+        "assets": 31547.0,
+        "liabilities_plus_equity": 31547.0,
+        "diff": 0.0,
+        "diff_pct": 0.0,
+        "balanced": true
+      },
+      "FY2025": {
+        "assets": 40645.0,
+        "liabilities_plus_equity": 40645.0,
+        "diff": 0.0,
+        "diff_pct": 0.0,
+        "balanced": true
+      },
+      "FY2026": {
+        "assets": 60561.0,
+        "liabilities_plus_equity": 60561.0,
+        "diff": 0.0,
+        "diff_pct": 0.0,
+        "balanced": true
+      },
+      "H1 FY2027 (Sep 2026)": {
+        "assets": 71806.0,
+        "liabilities_plus_equity": 71806.0,
+        "diff": 0.0,
+        "diff_pct": 0.0,
+        "balanced": true
+      }
+    },
+    "ratios_by_year": {
+      "FY2024": {
+        "gross_margin_pct": null,
+        "ebit_margin_pct": 9.22,
+        "ebitda_margin_pct": 10.36,
+        "net_margin_pct": 6.84,
+        "other_income_pct_of_pbt": 11.55,
+        "effective_tax_rate_pct": 24.38,
+        "cash_tax_to_book_tax_pct": null,
+        "roe_pct": 37.22,
+        "roa_pct": 11.08,
+        "ocf_to_net_income_pct": 48.48,
+        "fcf_computed": 1024.0,
+        "fcf_margin_pct": 2.0,
+        "capex_to_da_x": 1.15,
+        "goodwill_intangibles_pct_of_equity": null,
+        "cwip_pct_of_assets": 0.31,
+        "current_ratio_x": null,
+        "debt_to_equity_x": 1.65,
+        "net_debt": null,
+        "net_debt_to_equity_x": null,
+        "net_debt_to_ebitda_x": null,
+        "interest_coverage_x": 7.61,
+        "dso_days": null,
+        "dio_days": null,
+        "dpo_days": null
+      },
+      "FY2025": {
+        "gross_margin_pct": null,
+        "ebit_margin_pct": 8.27,
+        "ebitda_margin_pct": 9.42,
+        "net_margin_pct": 5.52,
+        "other_income_pct_of_pbt": 10.74,
+        "effective_tax_rate_pct": 26.42,
+        "cash_tax_to_book_tax_pct": null,
+        "roe_pct": 28.71,
+        "roa_pct": 8.21,
+        "ocf_to_net_income_pct": -16.21,
+        "fcf_computed": -1011.0,
+        "fcf_margin_pct": -1.67,
+        "capex_to_da_x": 0.68,
+        "goodwill_intangibles_pct_of_equity": null,
+        "cwip_pct_of_assets": 0.26,
+        "current_ratio_x": null,
+        "debt_to_equity_x": 1.79,
+        "net_debt": null,
+        "net_debt_to_equity_x": null,
+        "net_debt_to_ebitda_x": null,
+        "interest_coverage_x": 5.25,
+        "dso_days": null,
+        "dio_days": null,
+        "dpo_days": null
+      },
+      "FY2026": {
+        "gross_margin_pct": null,
+        "ebit_margin_pct": 8.6,
+        "ebitda_margin_pct": 9.54,
+        "net_margin_pct": 5.79,
+        "other_income_pct_of_pbt": 6.62,
+        "effective_tax_rate_pct": 25.41,
+        "cash_tax_to_book_tax_pct": null,
+        "roe_pct": 32.31,
+        "roa_pct": 8.38,
+        "ocf_to_net_income_pct": 110.19,
+        "fcf_computed": 4713.0,
+        "fcf_margin_pct": 5.38,
+        "capex_to_da_x": 1.06,
+        "goodwill_intangibles_pct_of_equity": 4.62,
+        "cwip_pct_of_assets": 0.27,
+        "current_ratio_x": null,
+        "debt_to_equity_x": 1.95,
+        "net_debt": 26793.0,
+        "net_debt_to_equity_x": 1.71,
+        "net_debt_to_ebitda_x": 3.21,
+        "interest_coverage_x": 6.38,
+        "dso_days": 3.82,
+        "dio_days": null,
+        "dpo_days": null
+      }
+    },
+    "multi_year_growth": {
+      "revenue": {
+        "FY2024_to_FY2026_pct": 71.45,
+        "FY2025_to_FY2026_yoy_pct": 44.87,
+        "cagr_2y_pct": 30.94
+      },
+      "net_income": {
+        "FY2024_to_FY2026_pct": 45.11,
+        "FY2025_to_FY2026_yoy_pct": 52.02,
+        "cagr_2y_pct": 20.46
+      },
+      "operating_cash_flow": {
+        "FY2024_to_FY2026_pct": 229.79,
+        "FY2025_to_FY2026_yoy_pct": 1133.27,
+        "cagr_2y_pct": 81.6
+      },
+      "total_assets": {
+        "FY2024_to_FY2026_pct": 91.97,
+        "FY2025_to_FY2026_yoy_pct": 49.0,
+        "cagr_2y_pct": 38.55
+      },
+      "total_debt": {
+        "FY2024_to_FY2026_pct": 97.2,
+        "FY2025_to_FY2026_yoy_pct": 47.38,
+        "cagr_2y_pct": 40.43
+      },
+      "accounts_receivable": {
+        "FY2024_to_FY2026_pct": null,
+        "FY2025_to_FY2026_yoy_pct": null,
+        "cagr_2y_pct": null
+      },
+      "inventory": {
+        "FY2024_to_FY2026_pct": null,
+        "FY2025_to_FY2026_yoy_pct": null,
+        "cagr_2y_pct": null
+      },
+      "goodwill_and_intangibles": {
+        "FY2024_to_FY2026_pct": null,
+        "FY2025_to_FY2026_yoy_pct": null,
+        "cagr_2y_pct": null
+      },
+      "cwip": {
+        "FY2024_to_FY2026_pct": 68.04,
+        "FY2025_to_FY2026_yoy_pct": 55.24,
+        "cagr_2y_pct": 29.63
+      },
+      "cumulative_3y_ocf_to_ni_pct": 56.64
+    },
+    "common_size_bs_pct_of_assets": {
+      "total_liabilities": {
+        "FY2024": 70.23,
+        "FY2025": 71.4,
+        "FY2026": 74.07,
+        "H1 FY2027 (Sep 2026)": 74.57
+      },
+      "total_equity": {
+        "FY2024": 29.77,
+        "FY2025": 28.6,
+        "FY2026": 25.93,
+        "H1 FY2027 (Sep 2026)": 25.43
+      },
+      "cash_and_equivalents": {
+        "FY2024": null,
+        "FY2025": null,
+        "FY2026": 6.32,
+        "H1 FY2027 (Sep 2026)": null
+      },
+      "accounts_receivable": {
+        "FY2024": null,
+        "FY2025": null,
+        "FY2026": 1.51,
+        "H1 FY2027 (Sep 2026)": null
+      },
+      "inventory": {
+        "FY2024": null,
+        "FY2025": null,
+        "FY2026": 70.58,
+        "H1 FY2027 (Sep 2026)": 70.83
+      },
+      "ppe_net": {
+        "FY2024": 11.76,
+        "FY2025": 9.99,
+        "FY2026": 11.36,
+        "H1 FY2027 (Sep 2026)": 9.97
+      },
+      "cwip": {
+        "FY2024": 0.31,
+        "FY2025": 0.26,
+        "FY2026": 0.27,
+        "H1 FY2027 (Sep 2026)": 0.2
+      },
+      "goodwill_and_intangibles": {
+        "FY2024": null,
+        "FY2025": null,
+        "FY2026": 1.2,
+        "H1 FY2027 (Sep 2026)": null
+      },
+      "investments": {
+        "FY2024": 7.43,
+        "FY2025": 4.89,
+        "FY2026": 5.79,
+        "H1 FY2027 (Sep 2026)": 3.72
+      },
+      "total_debt": {
+        "FY2024": 49.22,
+        "FY2025": 51.12,
+        "FY2026": 50.56,
+        "H1 FY2027 (Sep 2026)": 38.49
+      },
+      "other_liabilities": {
+        "FY2024": 21.0,
+        "FY2025": 20.28,
+        "FY2026": 23.51,
+        "H1 FY2027 (Sep 2026)": 36.08
+      },
+      "other_assets": {
+        "FY2024": 80.5,
+        "FY2025": 84.86,
+        "FY2026": 82.58,
+        "H1 FY2027 (Sep 2026)": 86.11
+      },
+      "retained_earnings": {
+        "FY2024": 29.49,
+        "FY2025": 28.38,
+        "FY2026": 25.78,
+        "H1 FY2027 (Sep 2026)": 25.31
+      }
+    },
+    "standalone_vs_consolidated": {
+      "available": true,
+      "fiscal_year": "FY2026",
+      "metrics": {
+        "net_income": {
+          "consolidated": 5073.0,
+          "standalone": 4630.0,
+          "subsidiary_share_pct": 8.73
+        },
+        "revenue": {
+          "consolidated": 87584.0,
+          "standalone": 77554.0,
+          "subsidiary_share_pct": 11.45
+        },
+        "total_assets": {
+          "consolidated": 60561.0,
+          "standalone": 53617.0,
+          "subsidiary_share_pct": 11.47
+        },
+        "operating_cash_flow": {
+          "consolidated": 5590.0,
+          "standalone": 4865.0,
+          "subsidiary_share_pct": 12.97
+        },
+        "total_debt": {
+          "consolidated": 30621.0,
+          "standalone": 23009.0,
+          "subsidiary_share_pct": 24.86
+        }
+      }
+    },
+    "deterministic_forensic_leads": [
+      {
+        "signal": "Rapid debt expansion",
+        "detail": "Total debt expanded 97.2% from FY2024 to FY2026."
+      },
+      {
+        "signal": "Weak cumulative cash conversion",
+        "detail": "3-year cumulative OCF / Net Income is 56.64% (<75%)."
+      }
+    ]
+  },
+  "wf5": {
+    "schema_version": "1.0",
+    "as_of_date": "2026-12-28",
+    "company_name": "Titan Company Limited",
+    "ticker": "TITAN.NS",
+    "accounting_mode": "corporate",
+    "hard_veto_triggered": false,
+    "hard_veto_reason": null,
+    "findings": [
+      {
+        "id": "F1",
+        "title": "Subsidiaries Carry 24.9% of Consolidated Debt While Contributing Only 8.7% of Profit",
+        "polarity": "Yellow Watch",
+        "severity": "High",
+        "category": "Subsidiary Structure & Capital Allocation",
+        "statement_grounding": {
+          "statements": [
+            "Balance Sheet",
+            "Income Statement"
+          ],
+          "line_items": [
+            "Borrowings",
+            "Net Profit",
+            "Revenue from Operations (Consolidated vs. Standalone)"
+          ],
+          "fiscal_years": [
+            "FY2026"
+          ],
+          "exact_figures": "FY26 Consolidated debt ₹30,621 Cr vs Standalone ₹23,009 Cr (₹7,612 Cr / 24.86% in subsidiaries). Subsidiaries delivered only ₹443 Cr (8.73%) of PAT and ₹10,030 Cr (11.45%) of revenue."
+        },
+        "materiality": {
+          "metric": "% of Consolidated Equity",
+          "value_pct": 48.5,
+          "horizon_0_3y_impact": "₹7,612 Cr of subsidiary borrowings equals 48.5% of consolidated net worth (₹15,703 Cr). If overseas/acquired subsidiaries (Damas, GCC/NA entities) do not rapidly scale margins, consolidated interest drag will weigh on EPS compounding over FY27–FY29."
+        },
+        "novelty_verification": {
+          "not_in_wf4_confirmed": true,
+          "web_search_query": "\"Titan Company\" \"subsidiary debt\" OR \"standalone vs consolidated\" borrowings \"FY2026\"",
+          "open_web_coverage": "None",
+          "why_under_reported": "Media and broker coverage almost exclusively tracks consolidated top-line growth and standalone Tanishq EBIT, overlooking the asymmetric debt-to-profit ratio sitting inside subsidiaries."
+        },
+        "analysis": "Triangulating FY2026 Consolidated and Standalone statements reveals a stark capital-structure asymmetry: nearly one-quarter of Titan's borrowings sit in subsidiaries that generate less than one-tenth of group net profit. While CaratLane and TEAL are profitable growth engines, newly acquired Damas and international retail expansions have absorbed disproportionate balance-sheet leverage relative to current earnings."
+      },
+      {
+        "id": "F2",
+        "title": "Cumulative 3-Year Cash Conversion Lag (56.6% OCF/NI) & H1 FY27 Liability Shift",
+        "polarity": "Yellow Watch",
+        "severity": "High",
+        "category": "Cash Conversion & Working Capital Structure",
+        "statement_grounding": {
+          "statements": [
+            "Balance Sheet",
+            "Cash Flow"
+          ],
+          "line_items": [
+            "Operating Cash Flow",
+            "Net Profit",
+            "Other Liabilities",
+            "Inventories",
+            "Total Assets"
+          ],
+          "fiscal_years": [
+            "FY2024",
+            "FY2025",
+            "FY2026",
+            "H1 FY2027 (Sep 2026)"
+          ],
+          "exact_figures": "Cumulative FY24–FY26 OCF ₹6,744 Cr vs cumulative Net Profit ₹11,906 Cr (56.64%). Other Liabilities jumped from ₹14,237 Cr (23.51% of assets, FY26) to ₹25,905 Cr (36.08% of assets, Sep 2026) while Inventories reached ₹50,861 Cr (70.83% of assets)."
+        },
+        "materiality": {
+          "metric": "% of Total Assets (Sep 2026 Other Liabilities jump)",
+          "value_pct": 12.6,
+          "horizon_0_3y_impact": "A +₹11,668 Cr single-half-year jump in non-borrowing liabilities (+12.6% of assets) combined with sub-60% 3-year cash conversion signals high sensitivity to gold price swings and bank funding availability over the next 0–3 years."
+        },
+        "novelty_verification": {
+          "not_in_wf4_confirmed": true,
+          "web_search_query": "\"Titan Company\" \"Other Liabilities\" \"25,905\" OR \"Sep 2026\" OR \"inventory\" \"70%\" total assets",
+          "open_web_coverage": "Sparse",
+          "why_under_reported": "Most earnings summaries highlight the FY2026 OCF rebound and Q2 FY27 headline PAT while overlooking both the 3-year cumulative conversion gap (56.6%) and the sharp H1 FY27 balance-sheet expansion in Other Liabilities."
+        },
+        "analysis": "Even after FY2026's strong ₹5,590 Cr OCF rebound, Titan converted only 56.64% of cumulative 3-year accounting profit into operating cash flow. By September 2026, inventories represented 70.83% of total assets and Other Liabilities expanded by ₹11,668 Cr in six months—reflecting aggressive pre-festive stocking and gold-funding mechanics that elevate working-capital volatility if festive sell-through slows."
+      },
+      {
+        "id": "F3",
+        "title": "Damas LLC Goodwill Concentration (82.5% of Group Goodwill) & Unspecified Deferred Consideration",
+        "polarity": "Yellow Watch",
+        "severity": "Medium",
+        "category": "M&A Footnotes & Contingent Commitments",
+        "statement_grounding": {
+          "statements": [
+            "Balance Sheet",
+            "Footnotes"
+          ],
+          "line_items": [
+            "Goodwill",
+            "Put Option Liability",
+            "Deferred Consideration"
+          ],
+          "fiscal_years": [
+            "FY2026"
+          ],
+          "exact_figures": "₹599 Cr goodwill allocated to Damas LLC (82.5% of ₹726 Cr consolidated goodwill); initial loss of ₹41 Cr (Jan–Mar 2026); ₹1,668 Cr put-option liability (exercisable Dec 31, 2029) plus unspecified EBITDA-multiple deferred consideration."
+        },
+        "materiality": {
+          "metric": "% of FY2026 Consolidated Equity (Put Option + Damas Goodwill)",
+          "value_pct": 14.4,
+          "horizon_0_3y_impact": "Together, Damas goodwill (₹599 Cr) and the minority put option (₹1,668 Cr) represent 14.4% of FY26 equity—and the put option crystallizes just outside the 3-year window (Dec 2029), creating a visible cash-outflow and impairment monitorable over FY27–FY29."
+        },
+        "novelty_verification": {
+          "not_in_wf4_confirmed": true,
+          "web_search_query": "\"Titan Company\" \"599\" \"Damas\" goodwill \"deferred consideration\" EBITDA multiple",
+          "open_web_coverage": "Mentioned only in filing footnotes",
+          "why_under_reported": "Mainstream press discussed the Q2 FY27 ₹671 Cr put-option P&L credit, not the initial Damas loss, 82.5% goodwill concentration, or the unquantified EBITDA-multiple deferred payout in the FY26 Annual Report."
+        },
+        "analysis": "Titan's FY2026 Annual Report concentrates over four-fifths of total group goodwill in a newly acquired GCC asset (Damas LLC) that started with a ₹41 Cr quarterly loss and carries an open-ended EBITDA-multiple earnout. Although ₹726 Cr of total goodwill is modest at 4.62% of equity, any prolonged GCC retail softness would risk both impairment charges and non-cash fair-value swings."
+      },
+      {
+        "id": "F4",
+        "title": "Ultra-Low Trade Receivables (3.8 DSO) Despite ₹9,960 Cr Bullion Expansion",
+        "polarity": "Hidden Strength",
+        "severity": "Medium",
+        "category": "Working Capital & Revenue Quality",
+        "statement_grounding": {
+          "statements": [
+            "Balance Sheet",
+            "Income Statement"
+          ],
+          "line_items": [
+            "Trade Receivables",
+            "Revenue from Operations",
+            "Bullion Sales"
+          ],
+          "fiscal_years": [
+            "FY2026"
+          ],
+          "exact_figures": "FY26 Trade Receivables ₹916 Cr (1.51% of Total Assets; 3.82 DSO) on ₹87,584 Cr consolidated revenue (including ₹9,960 Cr gold-ingot/bullion sales)."
+        },
+        "materiality": {
+          "metric": "% of Annual Revenue (Trade Receivables)",
+          "value_pct": 1.05,
+          "horizon_0_3y_impact": "Near-zero credit/bad-debt risk and rapid cash collection insulate Titan from receivable write-offs even during sharp gold-price drawdowns over 0–3 years."
+        },
+        "novelty_verification": {
+          "not_in_wf4_confirmed": true,
+          "web_search_query": "\"Titan Company\" \"3.82\" OR \"916 crore\" trade receivables FY2026",
+          "open_web_coverage": "Sparse",
+          "why_under_reported": "Market focus stays on inventory bloat and gross debt without crediting the virtually receivable-free cash-and-carry retail model."
+        },
+        "analysis": "Unlike manufacturing or wholesale peers whose rapid top-line growth pulls receivables higher, Titan's FY2026 trade receivables stand at just 1.05% of revenue (3.82 days of sales). Combined with upfront customer deposits under the Golden Harvest Scheme, credit-collection risk on reported revenue is minimal."
+      }
+    ],
+    "exclusion_ledger": [
+      {
+        "topic": "Headline borrowings doubling (+97.2%) & interest cost surge (+90.6%)",
+        "excluded_because": "Covered in WF4",
+        "reference": "04-financials.json negative_points[0,1]"
+      },
+      {
+        "topic": "Q2 FY27 one-offs (₹536 Cr customs-duty gain & ₹671 Cr Damas put-option P&L credit)",
+        "excluded_because": "Widely reported in WF3/media",
+        "reference": "03-news-sentiment.json dominant_narratives[1]"
+      },
+      {
+        "topic": "₹2,500 Cr AAA NCD issuance following ₹2,000 Cr CP redemption",
+        "excluded_because": "Widely reported in WF3/media",
+        "reference": "03-news-sentiment.json dominant_narratives[3]"
+      },
+      {
+        "topic": "Strong Q2 FY27 Watches & EyeCare EBIT expansion",
+        "excluded_because": "Widely reported in WF3/media",
+        "reference": "03-news-sentiment.json dominant_narratives[0]"
+      },
+      {
+        "topic": "EBITDA margin step-down from 10.4% (FY24) to 9.5% (FY26)",
+        "excluded_because": "Covered in WF4",
+        "reference": "04-financials.json negative_points[2]"
+      }
+    ],
+    "forensic_summary": "No Hard Forensic Veto is triggered: Titan holds a CRISIL AAA (Stable) credit profile, 6.38x FY26 interest coverage, clean audit opinions, and virtually zero receivable risk (3.82 DSO). However, three non-duplicate statement findings merit close 0–3 year monitoring: (1) subsidiaries carry 24.9% of debt for 8.7% of profit, (2) 3-year cumulative cash conversion is only 56.6% with a sharp +₹11,668 Cr H1 FY27 expansion in Other Liabilities, and (3) Damas LLC holds 82.5% of consolidated goodwill alongside an unquantified EBITDA-multiple deferred consideration."
+  },
+  "wf6": {
+    "schema_version": "1.0",
+    "as_of_date": "2026-12-28",
+    "company_name": "Titan Company Limited",
+    "ticker": "TITAN.NS",
+    "horizon": "0-3 years",
+    "price_at_research": {
+      "value": 4782.0,
+      "currency": "INR",
+      "date": "2026-12-28"
+    },
+    "scorecard": {
+      "financial_health": {
+        "score": 7.5,
+        "weight": 0.25,
+        "rationale": "Strong 30.9% 2Y revenue CAGR, >32% ending ROE, ~1% capex/sales, and CRISIL AAA (Stable) rating—offset by consolidated borrowings nearly doubling (+97.2% to ₹30,621 Cr) and finance costs jumping +90.6%."
+      },
+      "forensic_quality": {
+        "score": 6.0,
+        "weight": 0.25,
+        "rationale": "No Hard Forensic Veto and ultra-low 3.82 DSO, but three non-duplicate watches cap upside: 56.6% 3Y cumulative OCF/NI, subsidiaries holding 24.9% of debt for 8.7% of PAT, H1 FY27 +₹11,668 Cr jump in Other Liabilities, and Damas goodwill/earnout opacity."
+      },
+      "valuation_risk_reward": {
+        "score": 5.5,
+        "weight": 0.2,
+        "rationale": "Headline 59.7x TTM P/E looks discounted vs 5Y median (81.7x), but TTM EPS is lifted by Q2 FY27 one-offs (customs-duty gains + Damas fair-value credit). On normalized earnings, ~60x+ P/E and 38.6x EV/EBITDA leave modest margin of safety over 0–3 years."
+      },
+      "business_peer_position": {
+        "score": 8.5,
+        "weight": 0.15,
+        "rationale": "Category-defining Indian organized jewellery moat (Tanishq/Mia/Zoya/CaratLane, 3,758 stores, >50% gold exchange, Tata trust) plus rapidly scaling secondary engines (Watches 21.9% EBIT margin, EyeCare, TEAL)."
+      },
+      "sentiment_catalysts": {
+        "score": 6.5,
+        "weight": 0.15,
+        "rationale": "Mixed 3-month sentiment: strong Q2 FY27 operating beat (+25% ex-bullion, +32% studded) and Canada expansion balanced by gold-price volatility, one-off profit normalization, and ₹2,500 Cr NCD funding focus."
+      }
+    },
+    "executive_verdict": "Titan remains India's highest-quality organized jewellery and lifestyle franchise with unmatched brand trust, strong growth momentum, and scaling non-jewellery engines. However, over a 0–3 year horizon at ₹4,782 (~59.7x TTM P/E on one-off-aided earnings), rising debt/interest drag, lumpy working-capital cash conversion (56.6% 3Y OCF/NI), and subsidiary leverage keep risk-reward balanced rather than screamingly cheap—supporting a disciplined 'Accumulate on dips' stance rather than aggressive chasing.",
+    "bull_case": [
+      "Continued formalization of India's ~₹7+ lakh Cr jewellery market lifts Titan's share beyond ~8.5% via Tanishq, Mia, and CaratLane expansion.",
+      "Non-jewellery profit engines (Watches at 21.9% Q2 FY27 EBIT margin, EyeCare, TEAL aerospace/automation) diversify earnings and drive margin expansion.",
+      "Studded jewellery share rising (35%+) and international expansion (North America/Canada, Damas GCC turnaround) unlock higher-margin multi-year compounding.",
+      "Q3 festive inventory unwind restores positive operating cash flow and trims short-term working-capital borrowings."
+    ],
+    "bear_case": [
+      "Sustained gold price volatility or reversal of customs-duty gains compresses headline earnings growth and exposes normalized ~60x+ P/E to multiple de-rating.",
+      "Aggressive FOCO expansion by Kalyan Jewellers, Malabar Gold, and digital-first rivals (BlueStone) forces sustained promotional spending and caps jewellery EBIT margin below 11%.",
+      "Subsidiary debt (24.9% of group debt) and Damas LLC integration drag fail to translate into commensurate PAT, weighing on ROCE.",
+      "Persistent negative working-capital swings require higher rolling CP/NCD debt and keep finance costs elevated."
+    ],
+    "catalysts_0_3y": [
+      {
+        "timeframe": "1–2 quarters",
+        "catalyst": "Q3 FY27 festive season sell-through & inventory unwind",
+        "impact": "Validates buyer-count growth and reverses H1 FY27's -₹11,177 Cr OCF deficit."
+      },
+      {
+        "timeframe": "6–18 months",
+        "catalyst": "Damas LLC GCC integration & CaratLane margin climb toward 9%",
+        "impact": "Closes the subsidiary debt-to-profit gap highlighted in WF5."
+      },
+      {
+        "timeframe": "12–36 months",
+        "catalyst": "Watches, EyeCare & TEAL scaling to 20%+ of consolidated EBIT",
+        "impact": "Reduces single-category gold sensitivity and supports valuation durability."
+      }
+    ],
+    "thesis_breakers": [
+      {
+        "signal": "Normalized Jewellery EBIT Margin",
+        "threshold": "Sustained below 10.0% (ex-customs-duty gains) for 2 consecutive quarters",
+        "why_it_breaks": "Signals structural loss of pricing power to Kalyan/Malabar/LGD competition."
+      },
+      {
+        "signal": "3-Year Cumulative Cash Conversion",
+        "threshold": "Remains below 50% while net debt / equity climbs above 2.0x",
+        "why_it_breaks": "Indicates growth is consuming excessive balance-sheet debt rather than self-funding."
+      },
+      {
+        "signal": "Damas Impairment / Subsidiary Losses",
+        "threshold": "Damas fails to reach breakeven within 6 quarters or triggers goodwill impairment",
+        "why_it_breaks": "Repeats historical overseas M&A value destruction and undermines capital-allocation discipline."
+      }
+    ],
+    "disclaimer": "For informational and educational research purposes only. Not personalized investment advice.",
+    "raw_weighted_score": 6.7,
+    "caps_applied": [],
+    "final_score": 6.7,
+    "action_band": "Accumulate (6-7)",
+    "data_confidence": "High"
+  }
+}
