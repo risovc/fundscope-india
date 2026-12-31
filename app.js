@@ -96,6 +96,13 @@
     wfSortCol: 'medianXirrNet',
     wfSortDir: 'desc',
     btRollWin: 36,
+    btSelectedCode: '',
+    btPickerOpen: false,
+    btPickerScope: 'all',
+    btPickerCat: '',
+    btPickerIdx: -1,
+    btPickerItems: [],
+    btRecentCodes: [],
     cmpMetricMode: 'key',
     cmpChartMode: 'growth',
     lastCompareResult: null,
@@ -138,6 +145,7 @@
   const SCREENS_KEY = 'fundscope_screens_v1';
   const PORTFOLIOS_KEY = 'fundscope_portfolios_v1';
   const NOTES_KEY = 'fundscope_notes_v1';
+  const RECENT_BT_KEY = 'fundscope_recent_bt_v1';
 
   function loadJsonStorage(key, fallback) {
     try {
@@ -165,6 +173,8 @@
     STATE.savedPortfolios = Array.isArray(pf) ? pf.slice(0, 12) : [];
     const nt = loadJsonStorage(NOTES_KEY, {});
     STATE.notes = nt && typeof nt === 'object' && !Array.isArray(nt) ? nt : {};
+    const recBt = loadJsonStorage(RECENT_BT_KEY, []);
+    STATE.btRecentCodes = Array.isArray(recBt) ? recBt.map(String).filter(Boolean).slice(0, 5) : [];
     syncWatchlistCount();
   }
 
@@ -184,6 +194,7 @@
     saveWatchlist();
     if (STATE.activeTab === 'tab-guide') renderGoalGuide();
     if (STATE.activeTab === 'tab-screener') renderScreener();
+    if (STATE.btPickerOpen) renderBtPickerList();
   }
 
   function toggleCompareCode(code) {
@@ -492,20 +503,68 @@
     return core.length ? core : all;
   }
 
+  const FUND_HAY_CACHE = new WeakMap();
+
   function buildFundSearchHaystack(f) {
     if (!f) return '';
+    const cached = FUND_HAY_CACHE.get(f);
+    if (cached !== undefined) return cached;
     const base = normalizeSearchText(`${f.name || ''} ${f.amc || ''} ${f.category || ''} ${f.style || ''} ${f.plan || 'direct plan growth option'} ${f.code || ''} ${f.isin || ''}`);
     const extras = [];
-    if (base.includes('parag parikh') || base.includes('ppfas')) extras.push('ppfas parag parikh');
+    if (base.includes('parag parikh') || base.includes('ppfas')) extras.push('ppfas parag parikh pp');
     if (base.includes('aditya birla')) extras.push('absl birla');
     if (base.includes('icici prudential')) extras.push('icici pru');
-    if (base.includes('motilal oswal')) extras.push('motilal');
+    if (base.includes('motilal oswal')) extras.push('motilal mo');
     if (base.includes('baroda bnp')) extras.push('bnp');
     if (base.includes('nippon india')) extras.push('reliance nippon');
+    if (base.includes('bandhan')) extras.push('idfc');
     if (base.includes('large midcap') || base.includes('largemidcap')) extras.push('large and mid cap largemidcap');
     if (base.includes('mid smallcap') || base.includes('midsmallcap')) extras.push('mid and small cap midsmallcap');
+    if (base.includes('midcap')) extras.push('mid cap');
+    else if (base.includes('mid cap')) extras.push('midcap');
+    if (base.includes('smallcap')) extras.push('small cap');
+    else if (base.includes('small cap')) extras.push('smallcap');
+    if (base.includes('largecap')) extras.push('large cap');
+    else if (base.includes('large cap')) extras.push('largecap');
+    if (base.includes('flexicap')) extras.push('flexi cap');
+    else if (base.includes('flexi cap')) extras.push('flexicap');
+    if (base.includes('multicap')) extras.push('multi cap');
+    else if (base.includes('multi cap')) extras.push('multicap');
+    if (base.includes('bluechip')) extras.push('blue chip');
+    else if (base.includes('blue chip')) extras.push('bluechip');
     if (base.includes('nifty index fund')) extras.push('nifty 50');
-    return extras.length ? `${base} ${extras.join(' ')}` : base;
+    const result = extras.length ? `${base} ${extras.join(' ')}` : base;
+    FUND_HAY_CACHE.set(f, result);
+    return result;
+  }
+
+  // Bounded Levenshtein distance for typo-tolerant "Did you mean?" suggestions (only used on 0 exact matches)
+  function editDistance(a, b, maxDist) {
+    if (a === b) return 0;
+    const al = a.length;
+    const bl = b.length;
+    if (Math.abs(al - bl) > maxDist) return maxDist + 1;
+    let prev = new Array(bl + 1);
+    let curr = new Array(bl + 1);
+    for (let j = 0; j <= bl; j++) prev[j] = j;
+    for (let i = 1; i <= al; i++) {
+      curr[0] = i;
+      let rowMin = i;
+      const ca = a.charCodeAt(i - 1);
+      for (let j = 1; j <= bl; j++) {
+        const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+        let v = prev[j - 1] + cost;
+        if (prev[j] + 1 < v) v = prev[j] + 1;
+        if (curr[j - 1] + 1 < v) v = curr[j - 1] + 1;
+        curr[j] = v;
+        if (v < rowMin) rowMin = v;
+      }
+      if (rowMin > maxDist) return maxDist + 1;
+      const tmp = prev;
+      prev = curr;
+      curr = tmp;
+    }
+    return prev[bl];
   }
 
   function scoreFundQuery(f, rawQuery) {
@@ -2086,6 +2145,7 @@
   function switchTab(tabId) {
     STATE.activeTab = tabId;
     closeMobileNav();
+    closeBtPicker(false);
     document.querySelectorAll('.tab-btn').forEach((btn) => {
       const isActive = btn.dataset.tab === tabId;
       btn.classList.toggle('active', isActive);
@@ -2219,8 +2279,10 @@
     }
     const fundParam = p.get('fund');
     if (fundParam && STATE.dataset && STATE.dataset.funds.some((f) => f.code === fundParam) && $('btFundSelect')) {
+      STATE.btSelectedCode = fundParam;
       $('btFundSelect').value = fundParam;
       populateBacktrackerEntryDates(fundParam);
+      syncBtPickerTrigger();
     }
     const subParam = p.get('sub');
     if (['sub-wf', 'sub-stress', 'sub-tax', 'sub-xray', 'sub-calc'].includes(subParam)) {
@@ -4078,6 +4140,8 @@
     const ds = STATE.dataset;
     if (!ds) return;
     const fundCode = $('btFundSelect').value;
+    if (fundCode) STATE.btSelectedCode = fundCode;
+    syncBtPickerTrigger();
     const entryDate = $('btEntryDate').value;
     const mode = $('btMode').value;
     $('btAmountLabel').textContent = mode === 'sip' ? 'Monthly SIP (₹)' : 'One-Time Lump Sum (₹)';
@@ -4436,19 +4500,532 @@
     if (idx >= 0) STATE.dataset.funds[idx] = fund;
     else STATE.dataset.funds.unshift(fund);
     populateFundSelect();
+    STATE.btSelectedCode = fund.code;
     $('btFundSelect').value = fund.code;
     populateBacktrackerEntryDates(fund.code);
+    syncBtPickerTrigger();
+    recordBtRecent(fund.code);
+  }
+
+  // ---------- Backtracker Smart Fund Finder ----------
+  const AMC_MONO_OVERRIDES = [
+    ['parag parikh', 'PP'], ['ppfas', 'PP'],
+    ['aditya birla', 'AB'], ['birla sun', 'AB'],
+    ['icici prudential', 'IC'], ['hdfc', 'HD'],
+    ['sbi', 'SB'], ['kotak', 'KM'], ['axis', 'AX'],
+    ['nippon', 'NI'], ['motilal oswal', 'MO'],
+    ['mirae', 'MA'], ['uti', 'UT'], ['dsp', 'DS'],
+    ['tata', 'TA'], ['quant', 'QN'], ['quantum', 'QM'],
+    ['canara robeco', 'CR'], ['edelweiss', 'ED'],
+    ['franklin', 'FT'], ['bandhan', 'BD'], ['invesco', 'IN'],
+    ['hsbc', 'HS'], ['pgim', 'PG'], ['sundaram', 'SU'],
+    ['baroda bnp', 'BB'], ['whiteoak', 'WO'], ['zerodha', 'ZR'],
+    ['navi', 'NV'], ['lic', 'LC'], ['mahindra', 'MM'],
+    ['360 one', '36'], ['union', 'UN'], ['jm', 'JM'],
+    ['helios', 'HE'], ['groww', 'GR'], ['bajaj', 'BJ'],
+  ];
+
+  function getFundMonogram(f) {
+    const raw = String((f && (f.amc || f.name)) || 'FS').trim();
+    const low = raw.toLowerCase();
+    for (let i = 0; i < AMC_MONO_OVERRIDES.length; i++) {
+      if (low.includes(AMC_MONO_OVERRIDES[i][0])) return AMC_MONO_OVERRIDES[i][1];
+    }
+    const words = raw.replace(/[^A-Za-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+    if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+    return raw.slice(0, 2).toUpperCase() || 'FS';
+  }
+
+  function getMonogramTone(code) {
+    const s = String(code || '');
+    let h = 0;
+    for (let i = 0; i < s.length; i++) h = ((h * 31) + s.charCodeAt(i)) >>> 0;
+    return h % 6;
+  }
+
+  function recordBtRecent(code) {
+    if (!code) return;
+    const c = String(code);
+    STATE.btRecentCodes = [c, ...STATE.btRecentCodes.filter((x) => x !== c)].slice(0, 5);
+    saveJsonStorage(RECENT_BT_KEY, STATE.btRecentCodes);
+  }
+
+  function clearBtRecent() {
+    STATE.btRecentCodes = [];
+    saveJsonStorage(RECENT_BT_KEY, []);
+    renderBtPickerList();
+  }
+
+  function getCommittedBtFund() {
+    const ds = STATE.dataset;
+    if (!ds || !ds.funds.length) return null;
+    const sel = $('btFundSelect');
+    const code = (sel && sel.value) || STATE.btSelectedCode;
+    return (code && ds.funds.find((f) => f.code === code)) || null;
+  }
+
+  function syncBtPickerTrigger() {
+    const f = getCommittedBtFund();
+    const monoEl = $('btPickerTrigMono');
+    const nameEl = $('btPickerTrigName');
+    const metaEl = $('btPickerTrigMeta');
+    if (!nameEl || !metaEl) return;
+    if (!f) {
+      if (monoEl) {
+        monoEl.textContent = 'FS';
+        monoEl.dataset.tone = '0';
+      }
+      nameEl.textContent = 'Select a mutual fund…';
+      metaEl.replaceChildren();
+      return;
+    }
+    if (monoEl) {
+      monoEl.textContent = getFundMonogram(f);
+      monoEl.dataset.tone = String(getMonogramTone(f.amc || f.name || f.code));
+    }
+    nameEl.textContent = f.name;
+    const parts = [];
+    if (f.amc) parts.push(f.amc);
+    if (f.category) parts.push(f.category);
+    if (f.code) parts.push(`#${f.code}`);
+    const nodes = [parts.join(' · ')];
+    if (f.status && f.status !== 'active') {
+      nodes.push(' ', el('span', { class: 'bt-inline-tag is-warn' }, f.status));
+    } else if (f.isIndex) {
+      nodes.push(' ', el('span', { class: 'bt-inline-tag is-idx' }, 'Index'));
+    }
+    metaEl.replaceChildren(...nodes);
+  }
+
+  function highlightMatchesSafe(text, rawQuery) {
+    const str = String(text || '');
+    const tokens = tokenizeFundQuery(rawQuery).filter((t) => t.length >= 2);
+    if (!tokens.length) return [str];
+    const low = str.toLowerCase();
+    const ranges = [];
+    for (const tok of tokens) {
+      let from = 0;
+      while (from < low.length) {
+        const idx = low.indexOf(tok, from);
+        if (idx === -1) break;
+        ranges.push([idx, idx + tok.length]);
+        from = idx + tok.length;
+      }
+    }
+    if (!ranges.length) return [str];
+    ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+    const merged = [ranges[0]];
+    for (let i = 1; i < ranges.length; i++) {
+      const prev = merged[merged.length - 1];
+      if (ranges[i][0] <= prev[1]) prev[1] = Math.max(prev[1], ranges[i][1]);
+      else merged.push(ranges[i]);
+    }
+    const out = [];
+    let cursor = 0;
+    for (const [s, e] of merged) {
+      if (s > cursor) out.push(str.slice(cursor, s));
+      out.push(el('mark', { class: 'bt-hl' }, str.slice(s, e)));
+      cursor = e;
+    }
+    if (cursor < str.length) out.push(str.slice(cursor));
+    return out;
+  }
+
+  function findFuzzyFundSuggestions(pool, rawQuery, limit) {
+    const tokens = tokenizeFundQuery(rawQuery).filter((t) => t.length >= 3);
+    if (!tokens.length) return [];
+    const scored = [];
+    for (let i = 0; i < pool.length; i++) {
+      const f = pool[i];
+      const hayWords = buildFundSearchHaystack(f).split(' ').filter((w) => w.length >= 3);
+      let totalDist = 0;
+      let ok = true;
+      for (const tok of tokens) {
+        const maxD = tok.length >= 6 ? 2 : 1;
+        let best = maxD + 1;
+        for (let j = 0; j < hayWords.length; j++) {
+          const w = hayWords[j];
+          if (w.includes(tok)) { best = 0; break; }
+          const d = editDistance(tok, w, maxD);
+          if (d < best) {
+            best = d;
+            if (best === 0) break;
+          }
+        }
+        if (best > maxD) { ok = false; break; }
+        totalDist += best;
+      }
+      if (ok) {
+        scored.push({ f, dist: totalDist, active: f.status === 'active' ? 0 : 1 });
+      }
+    }
+    scored.sort((a, b) => a.dist - b.dist || a.active - b.active || a.f.name.localeCompare(b.f.name));
+    return scored.slice(0, limit || 3).map((x) => x.f);
+  }
+
+  function renderBtPickerCategories() {
+    const wrap = $('btPickerCats');
+    const ds = STATE.dataset;
+    if (!wrap || !ds) return;
+    const cats = [{ id: '', label: 'All' }, ...ds.categories.map((c) => ({ id: c.id, label: c.id }))];
+    wrap.replaceChildren(...cats.map((c) =>
+      el('button', {
+        type: 'button',
+        class: `bt-cat-chip${STATE.btPickerCat === c.id ? ' active' : ''}`,
+        dataset: { cat: c.id },
+        'aria-pressed': STATE.btPickerCat === c.id ? 'true' : 'false',
+        onclick: () => {
+          STATE.btPickerCat = c.id;
+          renderBtPickerCategories();
+          renderBtPickerList();
+          if ($('btFundSearch')) $('btFundSearch').focus({ preventScroll: true });
+        },
+      }, c.label)
+    ));
+  }
+
+  function buildBtOptionRow(f, idx, rawQuery, committedCode) {
+    const isSelected = f.code === committedCode;
+    const isActive = idx === STATE.btPickerIdx;
+    const isStarred = STATE.watchlist.has(f.code);
+    const metaParts = [];
+    if (f.category) metaParts.push(f.category);
+    if (f.amc) metaParts.push(f.amc);
+    if (f.code) metaParts.push(`#${f.code}`);
+
+    const tags = [];
+    if (f.status && f.status !== 'active') {
+      tags.push(el('span', { class: 'bt-inline-tag is-warn' }, f.status));
+    } else if (f.isIndex) {
+      tags.push(el('span', { class: 'bt-inline-tag is-idx' }, 'Index'));
+    }
+    if (isStarred) {
+      tags.push(el('span', { class: 'bt-inline-star', title: 'In watchlist', 'aria-label': 'In watchlist' }, '★'));
+    }
+
+    return el('div', {
+      id: `btOpt-${idx}`,
+      class: `bt-opt${isActive ? ' is-active' : ''}${isSelected ? ' is-selected' : ''}`,
+      role: 'option',
+      'aria-selected': isSelected ? 'true' : 'false',
+      dataset: { code: f.code, idx: String(idx) },
+      onmousedown: (e) => { e.preventDefault(); },
+      onmouseenter: () => {
+        if (STATE.btPickerIdx !== idx) {
+          STATE.btPickerIdx = idx;
+          syncBtPickerActiveRow(false);
+        }
+      },
+      onclick: () => selectBtFund(f.code, true),
+    }, [
+      el('span', { class: 'bt-mono-badge bt-opt-mono', 'data-tone': String(getMonogramTone(f.amc || f.name || f.code)), 'aria-hidden': 'true' }, getFundMonogram(f)),
+      el('span', { class: 'bt-opt-body' }, [
+        el('span', { class: 'bt-opt-name' }, [
+          ...highlightMatchesSafe(f.name, rawQuery),
+          ...(tags.length ? [' ', ...tags] : []),
+        ]),
+        el('span', { class: 'bt-opt-meta' }, highlightMatchesSafe(metaParts.join(' · '), rawQuery)),
+      ]),
+      isSelected ? el('span', { class: 'bt-opt-check', 'aria-hidden': 'true' }, '✓') : null,
+    ]);
+  }
+
+  function syncBtPickerActiveRow(shouldScroll) {
+    const listEl = $('btPickerList');
+    const inp = $('btFundSearch');
+    if (!listEl) return;
+    listEl.querySelectorAll('.bt-opt.is-active').forEach((n) => n.classList.remove('is-active'));
+    if (STATE.btPickerIdx >= 0 && STATE.btPickerIdx < STATE.btPickerItems.length) {
+      const target = $(`btOpt-${STATE.btPickerIdx}`);
+      if (target) {
+        target.classList.add('is-active');
+        if (inp) inp.setAttribute('aria-activedescendant', target.id);
+        if (shouldScroll) target.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+    }
+    if (inp) inp.removeAttribute('aria-activedescendant');
+  }
+
+  function syncBtScopeCounts() {
+    const ds = STATE.dataset;
+    if (!ds) return;
+    const validCodes = new Set(ds.funds.map((f) => f.code));
+    const watchCnt = Array.from(STATE.watchlist).filter((c) => validCodes.has(c)).length;
+    const recentCnt = STATE.btRecentCodes.filter((c) => validCodes.has(c)).length;
+    if ($('btScopeWatchCount')) $('btScopeWatchCount').textContent = String(watchCnt);
+    if ($('btScopeRecentCount')) $('btScopeRecentCount').textContent = String(recentCnt);
+    document.querySelectorAll('#btPickerScope .bt-scope-btn').forEach((btn) => {
+      const on = btn.dataset.scope === STATE.btPickerScope;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+  }
+
+  function renderBtPickerList() {
+    const ds = STATE.dataset;
+    const listEl = $('btPickerList');
+    const inp = $('btFundSearch');
+    const clearBtn = $('btFundClear');
+    if (!ds || !listEl) return;
+
+    const rawQ = inp ? inp.value : '';
+    const q = rawQ.trim();
+    if (clearBtn) clearBtn.classList.toggle('hidden', !q);
+    syncBtScopeCounts();
+
+    const committed = getCommittedBtFund();
+    const committedCode = committed ? committed.code : '';
+    const byCode = new Map(ds.funds.map((f) => [f.code, f]));
+
+    // Narrow base pool by scope & category
+    let pool = ds.funds;
+    if (STATE.btPickerScope === 'watchlist') {
+      pool = ds.funds.filter((f) => STATE.watchlist.has(f.code));
+    } else if (STATE.btPickerScope === 'recent') {
+      pool = STATE.btRecentCodes.map((c) => byCode.get(c)).filter(Boolean);
+    }
+    if (STATE.btPickerCat) {
+      pool = pool.filter((f) => f.category === STATE.btPickerCat);
+    }
+
+    const mobCount = $('btPickerMobCount');
+    if (mobCount) {
+      mobCount.textContent = `${ds.funds.length} funds`;
+    }
+
+    const nodes = [];
+    const flatItems = [];
+    const pushSection = (title, items, rightNode) => {
+      if (!items.length) return;
+      nodes.push(el('div', { class: 'bt-sec-head' }, [
+        el('span', null, title),
+        rightNode || null,
+      ]));
+      for (const f of items) {
+        const idx = flatItems.length;
+        flatItems.push(f);
+        nodes.push(buildBtOptionRow(f, idx, q, committedCode));
+      }
+    };
+
+    const isDefaultBrowse = !q && STATE.btPickerScope === 'all' && !STATE.btPickerCat;
+    if (isDefaultBrowse) {
+      if (committed) {
+        pushSection('Currently selected', [committed]);
+      }
+      const recentFunds = STATE.btRecentCodes
+        .map((c) => byCode.get(c))
+        .filter((f) => f && f.code !== committedCode)
+        .slice(0, 5);
+      if (recentFunds.length) {
+        pushSection('Recently viewed', recentFunds, el('button', {
+          type: 'button',
+          class: 'bt-sec-action',
+          onmousedown: (e) => e.preventDefault(),
+          onclick: () => clearBtRecent(),
+        }, 'Clear'));
+      }
+      const watchFunds = ds.funds
+        .filter((f) => STATE.watchlist.has(f.code) && f.code !== committedCode)
+        .slice(0, 6);
+      if (watchFunds.length) {
+        pushSection('★ Watchlist', watchFunds);
+      }
+      const shownCodes = new Set(flatItems.map((f) => f.code));
+      const browseAll = ds.funds
+        .filter((f) => f.status === 'active' && !shownCodes.has(f.code))
+        .slice(0, 24);
+      pushSection(`All funds (${ds.funds.length})`, browseAll);
+      if (ds.funds.length > shownCodes.size + browseAll.length) {
+        nodes.push(el('div', { class: 'bt-list-more' }, `Showing ${shownCodes.size + browseAll.length} of ${ds.funds.length} funds — type a name, AMC, or AMFI code to search all schemes.`));
+      }
+    } else {
+      let ranked;
+      if (q) {
+        const scored = [];
+        for (let i = 0; i < pool.length; i++) {
+          const f = pool[i];
+          const sc = scoreFundQuery(f, q);
+          if (sc > 0) scored.push({ f, sc });
+        }
+        scored.sort((a, b) => (b.sc - a.sc) || a.f.name.localeCompare(b.f.name));
+        ranked = scored.map((x) => x.f);
+      } else {
+        ranked = STATE.btPickerScope === 'recent'
+          ? pool.slice()
+          : pool.slice().sort((a, b) => (a.status === 'active' ? 0 : 1) - (b.status === 'active' ? 0 : 1) || a.name.localeCompare(b.name));
+      }
+
+      if (ranked.length) {
+        const cap = 40;
+        const shown = ranked.slice(0, cap);
+        const label = ranked.length === 1
+          ? '1 matching fund'
+          : ranked.length > cap
+            ? `${ranked.length} matching funds · top ${cap}`
+            : `${ranked.length} matching funds`;
+        pushSection(label, shown);
+        if (ranked.length > cap) {
+          nodes.push(el('div', { class: 'bt-list-more' }, `Refine your search or pick a category to narrow the remaining ${ranked.length - cap} schemes.`));
+        }
+      } else {
+        const emptyWrap = [
+          el('div', { class: 'bt-empty-title' },
+            q
+              ? `No exact matches for “${q}”`
+              : STATE.btPickerScope === 'watchlist'
+                ? 'No starred funds in this filter'
+                : STATE.btPickerScope === 'recent'
+                  ? 'No recently viewed funds yet'
+                  : 'No funds in this category'
+          ),
+          el('div', { class: 'bt-empty-sub' },
+            q
+              ? 'Check spelling, try a shorter keyword, or clear active category/scope filters.'
+              : 'Your currently selected fund and backtest remain unchanged.'
+          ),
+        ];
+
+        if (q && q.length >= 3) {
+          const suggestions = findFuzzyFundSuggestions(ds.funds, q, 3);
+          if (suggestions.length) {
+            emptyWrap.push(el('div', { class: 'bt-dym-label' }, 'Did you mean?'));
+            for (const sf of suggestions) {
+              const idx = flatItems.length;
+              flatItems.push(sf);
+              emptyWrap.push(buildBtOptionRow(sf, idx, '', committedCode));
+            }
+          }
+        }
+
+        const actions = [];
+        if (q) {
+          actions.push(el('button', {
+            type: 'button',
+            class: 'btn btn-secondary btn-sm',
+            onmousedown: (e) => e.preventDefault(),
+            onclick: () => {
+              if ($('btFundSearch')) $('btFundSearch').value = '';
+              populateFundSelect('');
+              renderBtPickerList();
+              if ($('btFundSearch')) $('btFundSearch').focus({ preventScroll: true });
+            },
+          }, 'Clear search'));
+        }
+        if (STATE.btPickerScope !== 'all' || STATE.btPickerCat) {
+          actions.push(el('button', {
+            type: 'button',
+            class: 'btn btn-secondary btn-sm',
+            onmousedown: (e) => e.preventDefault(),
+            onclick: () => {
+              STATE.btPickerScope = 'all';
+              STATE.btPickerCat = '';
+              renderBtPickerCategories();
+              renderBtPickerList();
+              if ($('btFundSearch')) $('btFundSearch').focus({ preventScroll: true });
+            },
+          }, 'Show all funds'));
+        }
+        if (actions.length) emptyWrap.push(el('div', { class: 'bt-empty-actions' }, actions));
+        nodes.push(el('div', { class: 'bt-empty-state' }, emptyWrap));
+      }
+    }
+
+    STATE.btPickerItems = flatItems;
+    STATE.btPickerIdx = q && flatItems.length ? 0 : (flatItems.findIndex((f) => f.code === committedCode));
+    listEl.replaceChildren(...nodes);
+    syncBtPickerActiveRow(false);
+  }
+
+  function openBtPicker() {
+    const pop = $('btPickerPopover');
+    const trig = $('btPickerTrigger');
+    const inp = $('btFundSearch');
+    if (!pop || !trig) return;
+    STATE.btPickerOpen = true;
+    STATE.btPickerScope = 'all';
+    STATE.btPickerCat = '';
+    if (inp) {
+      inp.value = '';
+      inp.setAttribute('aria-expanded', 'true');
+    }
+    populateFundSelect('');
+    renderBtPickerCategories();
+    renderBtPickerList();
+    pop.classList.remove('hidden');
+    trig.setAttribute('aria-expanded', 'true');
+    const isMobile = window.matchMedia && window.matchMedia('(max-width: 720px)').matches;
+    pop.setAttribute('aria-modal', isMobile ? 'true' : 'false');
+    if (isMobile) {
+      pop.style.maxHeight = '';
+      document.body.classList.add('bt-picker-open');
+    } else {
+      const trigRect = trig.getBoundingClientRect();
+      const avail = Math.floor(window.innerHeight - trigRect.bottom - 18);
+      pop.style.maxHeight = `${Math.max(280, Math.min(540, avail))}px`;
+    }
+    if (inp) {
+      requestAnimationFrame(() => inp.focus({ preventScroll: true }));
+    }
+  }
+
+  function closeBtPicker(restoreFocus) {
+    const pop = $('btPickerPopover');
+    const trig = $('btPickerTrigger');
+    const inp = $('btFundSearch');
+    if (!STATE.btPickerOpen && (!pop || pop.classList.contains('hidden'))) return;
+    STATE.btPickerOpen = false;
+    if (pop) {
+      pop.classList.add('hidden');
+      pop.style.maxHeight = '';
+    }
+    if (trig) trig.setAttribute('aria-expanded', 'false');
+    if (inp) {
+      inp.setAttribute('aria-expanded', 'false');
+      inp.removeAttribute('aria-activedescendant');
+      if (inp.value) {
+        inp.value = '';
+        populateFundSelect('');
+      }
+    }
+    document.body.classList.remove('bt-picker-open');
+    if (restoreFocus && trig) {
+      try { trig.focus({ preventScroll: true }); } catch (_) {}
+    }
+  }
+
+  function selectBtFund(code, isExplicit) {
+    const ds = STATE.dataset;
+    const sel = $('btFundSelect');
+    if (!ds || !sel || !code) return;
+    const exists = ds.funds.some((f) => f.code === code);
+    if (!exists) return;
+    const prev = STATE.btSelectedCode || sel.value;
+    STATE.btSelectedCode = code;
+    if (!Array.from(sel.options).some((o) => o.value === code)) {
+      const f = ds.funds.find((x) => x.code === code);
+      sel.appendChild(el('option', { value: code }, f ? f.name : code));
+    }
+    sel.value = code;
+    if (isExplicit) recordBtRecent(code);
+    closeBtPicker(true);
+    syncBtPickerTrigger();
+    if (code !== prev) {
+      populateBacktrackerEntryDates(code);
+      renderBacktracker();
+    }
   }
 
   function populateFundSelect(filterText) {
     const ds = STATE.dataset;
     const sel = $('btFundSelect');
-    const prev = sel.value;
+    if (!ds || !sel) return;
+    const prev = STATE.btSelectedCode || sel.value;
     const q = (filterText || '').trim();
     const matched = q
       ? ds.funds.filter((f) => matchesFundQuery(f, q))
       : ds.funds;
-    const listToShow = matched.length ? matched : ds.funds;
 
     const countEl = $('btFundMatchCount');
     if (countEl) {
@@ -4457,8 +5034,9 @@
         : `(${ds.funds.length} funds)`;
     }
 
+    // Never silently fall back to all 787 funds on 0 matches, and never auto-switch the active selection while typing.
     const groups = new Map();
-    for (const f of listToShow) {
+    for (const f of matched) {
       if (!groups.has(f.category)) groups.set(f.category, []);
       groups.get(f.category).push(f);
     }
@@ -4466,12 +5044,24 @@
     for (const [cat, list] of groups.entries()) {
       optNodes.push(el('optgroup', { label: cat }, list.map((f) => el('option', { value: f.code }, `${f.name}${f.status !== 'active' ? ` [${f.status}]` : ''}`))));
     }
-    sel.replaceChildren(...optNodes);
-    if (prev && listToShow.some((f) => f.code === prev)) sel.value = prev;
-    else if (listToShow.length) {
-      const def = !q ? (listToShow.find((f) => f.code === 'FC_ACT_01') || listToShow[0]) : listToShow[0];
-      if (def) sel.value = def.code;
+
+    let keepCode = prev && ds.funds.some((f) => f.code === prev) ? prev : '';
+    if (!keepCode && ds.funds.length) {
+      const def = ds.funds.find((f) => f.code === 'FC_ACT_01') || ds.funds[0];
+      keepCode = def ? def.code : '';
     }
+    if (keepCode && !matched.some((f) => f.code === keepCode)) {
+      const keepFund = ds.funds.find((f) => f.code === keepCode);
+      if (keepFund) {
+        optNodes.unshift(el('option', { value: keepCode, hidden: true, disabled: false }, keepFund.name));
+      }
+    }
+    sel.replaceChildren(...optNodes);
+    if (keepCode) {
+      sel.value = keepCode;
+      STATE.btSelectedCode = keepCode;
+    }
+    syncBtPickerTrigger();
   }
 
   // ---------- Export JSON Report ----------
@@ -4608,6 +5198,10 @@
       }
       if (key === 'Escape') {
         hideGlobalTooltip();
+        if (STATE.btPickerOpen) {
+          closeBtPicker(true);
+          return;
+        }
         closeFundDrawer();
         closeGlobalSearch();
         closeShortcutsModal();
@@ -4622,7 +5216,7 @@
       const tag = document.activeElement ? document.activeElement.tagName : '';
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (document.activeElement && document.activeElement.isContentEditable);
       if (typing) return;
-      const modalOpen = ['globalSearchModal', 'shortcutsModal', 'compareModal', 'importModal', 'fundDrawerBackdrop']
+      const modalOpen = STATE.btPickerOpen || ['globalSearchModal', 'shortcutsModal', 'compareModal', 'importModal', 'fundDrawerBackdrop']
         .some((id) => $(id) && !$(id).classList.contains('hidden'));
       if (modalOpen) return;
 
@@ -5073,18 +5667,74 @@
       }
     });
 
-    // Wire Tab 4 listeners
+    // Wire Tab 4 listeners (Smart Fund Finder — decoupled filtering vs. explicit selection)
+    if ($('btPickerTrigger')) {
+      $('btPickerTrigger').addEventListener('click', () => {
+        if (STATE.btPickerOpen) closeBtPicker(true);
+        else openBtPicker();
+      });
+      $('btPickerTrigger').addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (!STATE.btPickerOpen) openBtPicker();
+        }
+      });
+    }
+    if ($('btPickerCloseMob')) {
+      $('btPickerCloseMob').addEventListener('click', () => closeBtPicker(true));
+    }
+    if ($('btFundClear')) {
+      $('btFundClear').addEventListener('click', () => {
+        if ($('btFundSearch')) $('btFundSearch').value = '';
+        populateFundSelect('');
+        renderBtPickerList();
+        if ($('btFundSearch')) $('btFundSearch').focus({ preventScroll: true });
+      });
+    }
+    document.querySelectorAll('#btPickerScope .bt-scope-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        STATE.btPickerScope = btn.dataset.scope || 'all';
+        renderBtPickerList();
+        if ($('btFundSearch')) $('btFundSearch').focus({ preventScroll: true });
+      });
+    });
+    document.addEventListener('pointerdown', (e) => {
+      if (!STATE.btPickerOpen) return;
+      const wrap = $('btPickerWrap');
+      if (wrap && !wrap.contains(e.target)) closeBtPicker(false);
+    });
     if ($('btFundSearch')) {
       $('btFundSearch').addEventListener('input', () => {
-        const before = $('btFundSelect').value;
+        // Filter options & update match count WITHOUT changing the active fund or recalculating the backtest.
         populateFundSelect($('btFundSearch').value);
-        if ($('btFundSelect').value !== before) {
-          populateBacktrackerEntryDates($('btFundSelect').value);
-          renderBacktracker();
+        if (STATE.btPickerOpen) renderBtPickerList();
+      });
+      $('btFundSearch').addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          if (!STATE.btPickerOpen) { openBtPicker(); return; }
+          if (!STATE.btPickerItems.length) return;
+          STATE.btPickerIdx = (STATE.btPickerIdx + 1) % STATE.btPickerItems.length;
+          syncBtPickerActiveRow(true);
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (!STATE.btPickerItems.length) return;
+          STATE.btPickerIdx = STATE.btPickerIdx <= 0 ? STATE.btPickerItems.length - 1 : STATE.btPickerIdx - 1;
+          syncBtPickerActiveRow(true);
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          const chosen = STATE.btPickerItems[STATE.btPickerIdx];
+          if (chosen) selectBtFund(chosen.code, true);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          closeBtPicker(true);
         }
       });
     }
     $('btFundSelect').addEventListener('change', () => {
+      STATE.btSelectedCode = $('btFundSelect').value;
+      syncBtPickerTrigger();
       populateBacktrackerEntryDates($('btFundSelect').value);
       renderBacktracker();
     });
