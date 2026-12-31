@@ -94,7 +94,7 @@ _INDEX_EXCLUDED_RE = re.compile(
     r"manufacturing|infrastructure|consumption|healthcare|pharma|defence|defense|energy|"
     r"metals?|auto|fmcg|realty|digital|internet|tourism|mobility|chemicals|commodities|"
     r"media|mnc|power|oil|gas|logistics|railways|housing|rural|capital\s+markets?|"
-    r"esg|shariah|low\s+carbon|climate|dividend|enhanced|"
+    r"esg|shariah|low\s+carbon|climate|dividend|"
     r"s&p|nasdaq|msci|ftse|nikkei|hang\s+seng|dow\s+jones|us\s+equity|"
     r"nifty\s+bank|psu\s+bank|private\s+bank|financial\s+services|"
     r"top\s+(?:10|15|20)|next\s+30|20[23]\d"
@@ -103,7 +103,7 @@ _INDEX_EXCLUDED_RE = re.compile(
 )
 
 _FACTOR_INDEX_RE = re.compile(
-    r"\b(equal\s+weight|momentum|quality|low\s+vol|low[\-\s]volatility|value\s+\d+|alpha|flexicap\s+quality|multicap\s+\d+)\b",
+    r"\b(equal\s+weight|momentum|quality|low\s+vol|low[\-\s]volatility|enhanced\s+value|value\s+\d+|alpha|flexicap\s+quality|multicap\s+\d+)\b",
     re.IGNORECASE,
 )
 
@@ -150,7 +150,7 @@ def map_sebi_header_to_category(header: str, scheme_name: str) -> str | None:
             return "Large Cap"
         if re.search(r"\b(nifty\s+50|nifty\s+index\s+fund)\b", nc):
             return "Large Cap"
-        if re.search(r"\b(nifty\s+alpha\s+50|alpha\s+low[\-\s]?vol|bse\s+(?:quality|low\s+volatility))\b", nc):
+        if re.search(r"\b(nifty\s+alpha\s+50|alpha\s+low[\-\s]?vol|bse\s+(?:quality|low\s+volatility|enhanced\s+value))\b", nc):
             return "Flexi Cap"
         return None
     if any(k in h for k in ("balanced advantage", "dynamic asset", "aggressive hybrid", "multi asset", "equity savings")):
@@ -275,17 +275,20 @@ def is_disqualified_scheme_name(name: str, option_text: str = "") -> bool:
     return False
 
 
-def parse_navall_text(raw_text: str) -> dict[str, dict]:
+def parse_navall_text(raw_text: str, direct_growth_codes: set[str] | None = None) -> dict[str, dict]:
     """
     Parse official AMFI NAVAll.txt semicolon-delimited text into Direct-Growth schemes.
     Supports BOTH the legacy 6-column layout:
       Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Net Asset Value;Date
     AND the updated 8-column layout (2025/2026):
       Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Plan;Option;Net Asset Value;Date
+    When AMFI leaves Plan & Option columns blank on certain schemes (e.g. Motilal Oswal / HSBC / UTI),
+    `direct_growth_codes` (verified Direct-Growth scheme codes) disambiguates Direct Growth vs Regular/IDCW.
     """
     schemes: dict[str, dict] = {}
     current_header = ""
     current_amc = ""
+    dg_codes = direct_growth_codes or set()
 
     # Default indices (dynamically updated from header row or per-row column count)
     idx_code = 0
@@ -358,7 +361,13 @@ def parse_navall_text(raw_text: str) -> dict[str, dict]:
         is_direct = ("direct" in pl) if pl else ("direct" in nl)
         is_growth = ("growth" in ol) if ol else ("growth" in nl)
         if not (is_direct and is_growth):
-            continue
+            # Safe fallback ONLY when AMFI omits both Plan & Option columns and the scheme code
+            # is verified as Direct-Growth in Groww's Direct-Growth catalog (and not Regular/IDCW).
+            if not pl and not ol and "regular" not in nl and code in dg_codes:
+                is_direct = True
+                is_growth = True
+            else:
+                continue
         if is_disqualified_scheme_name(name, opt_val):
             continue
 
@@ -1669,6 +1678,10 @@ def fetch_groww_direct_slug_map(timeout: int = 15, max_pages: int = 10) -> dict[
         for it in items:
             if not isinstance(it, dict):
                 continue
+            pt = str(it.get("plan_type") or "").strip().lower()
+            st = str(it.get("scheme_type") or "").strip().lower()
+            if (pt and pt != "direct") or (st and st != "growth"):
+                continue
             sc = str(it.get("scheme_code") or "").strip()
             sid = str(it.get("direct_search_id") or it.get("search_id") or it.get("id") or "").strip()
             if sc and sid:
@@ -1678,6 +1691,19 @@ def fetch_groww_direct_slug_map(timeout: int = 15, max_pages: int = 10) -> dict[
     if by_code:
         print(f"[Groww] Mapped {len(by_code)} exact AMFI Direct schemes to Groww slugs.", flush=True)
     return by_code
+
+
+def load_bundled_groww_map() -> dict[str, str]:
+    path = os.path.join(DATA_DIR, "groww-map.json")
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as fp:
+            doc = json.load(fp)
+        by_code = doc.get("byCode") if isinstance(doc, dict) else None
+        return {str(k): str(v) for k, v in by_code.items()} if isinstance(by_code, dict) else {}
+    except Exception:
+        return {}
 
 
 def build_groww_map_payload(by_code: dict[str, str], generated_at: str) -> dict:
@@ -1725,13 +1751,20 @@ def run_sync(
         with open(tracker_local, "r", encoding="utf-8") as fp:
             tracker = json.load(fp)
 
+    groww_map = fetch_groww_direct_slug_map()
+    if len(groww_map) < 100:
+        fallback_gm = load_bundled_groww_map()
+        if fallback_gm:
+            print(f"[Groww] Using bundled groww-map.json fallback ({len(fallback_gm)} codes) for Direct-Growth disambiguation.", flush=True)
+            groww_map = fallback_gm
+
     navall_text = ""
     try:
         navall_text = fetch_amfi_navall()
     except Exception as exc:
         print(f"[AMFI] Direct NAVAll.txt fetch failed ({exc}); will try mfapi.in fallback.", file=sys.stderr, flush=True)
 
-    live_map = parse_navall_text(navall_text) if navall_text else {}
+    live_map = parse_navall_text(navall_text, direct_growth_codes=set(groww_map.keys())) if navall_text else {}
     prefetched_histories: dict[str, dict[str, float]] = {}
 
     if len(live_map) < 10:
@@ -2052,7 +2085,6 @@ def run_sync(
             except ValueError:
                 pass
 
-    groww_map = fetch_groww_direct_slug_map()
     funds = []
     for code, rec in tracker.items():
         if is_disqualified_scheme_name(rec.get("name", "")):
