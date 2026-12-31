@@ -229,6 +229,38 @@ class TestSyncPipeline(unittest.TestCase):
         self.assertEqual(by_code.get("150659"), "lic-mf-multi-cap-fund-direct-growth")
         self.assertEqual(by_code.get("152071"), "whiteoak-capital-multi-cap-fund-direct-growth")
         self.assertEqual(by_code.get("122639"), "parag-parikh-long-term-value-fund-direct-growth")
+        self.assertEqual(by_code.get("150518"), "motilal-oswal-bse-enhanced-value-index-fund-direct-growth")
+
+    def test_blank_plan_option_recovery_and_bse_enhanced_value(self):
+        sample = """Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Plan;Option;Net Asset Value;Date
+Open Ended Schemes(Other Scheme - Index Funds)
+Motilal Oswal Mutual Fund
+150518;INF247L01BF2;-;Motilal Oswal BSE Enhanced Value Index Fund;;;26.4247;30-Dec-2026
+150519;INF247L01BG0;-;Motilal Oswal BSE Enhanced Value Index Fund;;;25.6618;30-Dec-2026
+Open Ended Schemes(Equity Scheme - Mid Cap Fund)
+Motilal Oswal Mutual Fund
+127042;INF247L01445;-;Motilal Oswal Midcap Fund;;;105.1200;30-Dec-2026
+127041;INF247L01437;-;Motilal Oswal Midcap Fund;;;92.4500;30-Dec-2026
+127099;INF247L01499;-;Motilal Oswal Midcap Fund Regular Plan;;;90.0000;30-Dec-2026
+"""
+        # Without direct_growth_codes, blank Plan/Option rows are not admitted
+        parsed_empty = sync.parse_navall_text(sample)
+        self.assertEqual(parsed_empty, {})
+
+        # With verified Direct-Growth codes (150518, 127042), ONLY Direct-Growth codes are recovered
+        parsed = sync.parse_navall_text(sample, direct_growth_codes={"150518", "127042", "127099"})
+        self.assertIn("150518", parsed)
+        self.assertNotIn("150519", parsed)  # Regular Growth strictly excluded
+        self.assertIn("127042", parsed)
+        self.assertNotIn("127041", parsed)  # Regular Growth strictly excluded
+        self.assertNotIn("127099", parsed)  # Explicit Regular name strictly excluded even if in set
+
+        ev = parsed["150518"]
+        self.assertEqual(ev["category"], "Flexi Cap")
+        self.assertEqual(ev["style"], "Factor / Smart-Beta Index")
+        self.assertTrue(ev["isIndex"])
+        self.assertFalse(sync.is_core_benchmark_index(ev, "Flexi Cap"))
+        self.assertEqual(parsed["127042"]["category"], "Mid Cap")
 
 
 if __name__ == "__main__":
