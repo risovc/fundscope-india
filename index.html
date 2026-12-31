@@ -92,7 +92,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261228d" />
+  <link rel="stylesheet" href="styles.css?v=20261231a" />
 </head>
 <body>
   <a href="#mainContent" class="skip-link">Skip to main content</a>
@@ -1150,11 +1150,57 @@
 
       <div class="card control-card">
         <div class="control-grid cols-4">
-          <div class="field span-2">
-            <label for="btFundSearch">FIND &amp; SELECT MUTUAL FUND <span id="btFundMatchCount" class="mono"></span></label>
-            <div class="inline-pair bt-fund-pair">
-              <input id="btFundSearch" type="text" placeholder="Filter by name, AMC, or code…" autocomplete="off" />
-              <select id="btFundSelect" aria-label="Mutual fund scheme"></select>
+          <div class="field span-2 bt-picker-field">
+            <div class="field-head-split">
+              <label for="btPickerTrigger" id="btPickerLabel">Find &amp; select mutual fund</label>
+              <span id="btFundMatchCount" class="meta-tag mono"></span>
+            </div>
+            <div id="btPickerWrap" class="bt-picker-wrap">
+              <!-- Unified selected-fund trigger -->
+              <button id="btPickerTrigger" class="bt-picker-trigger" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="btPickerPopover" aria-labelledby="btPickerLabel btPickerTrigName">
+                <span id="btPickerTrigMono" class="bt-mono-badge" aria-hidden="true">FS</span>
+                <span class="bt-trig-body">
+                  <span id="btPickerTrigName" class="bt-trig-name">Loading mutual funds…</span>
+                  <span id="btPickerTrigMeta" class="bt-trig-meta"></span>
+                </span>
+                <svg class="bt-trig-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+              </button>
+
+              <!-- Desktop anchored popover / Mobile full-screen overlay -->
+              <div id="btPickerPopover" class="bt-picker-popover hidden" role="dialog" aria-modal="false" aria-label="Search and select mutual fund">
+                <div class="bt-picker-mob-head">
+                  <button id="btPickerCloseMob" class="bt-picker-back" type="button" aria-label="Close fund search">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+                  </button>
+                  <span class="bt-picker-mob-title">Select mutual fund</span>
+                  <span id="btPickerMobCount" class="meta-tag mono"></span>
+                </div>
+
+                <div class="bt-picker-search-bar">
+                  <div class="bt-search-input-wrap">
+                    <svg class="bt-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                    <input id="btFundSearch" class="bt-search-input" type="text" placeholder="Search by fund name, AMC, or AMFI code…" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="btPickerList" aria-label="Search mutual funds by name, AMC, ISIN, or AMFI code" />
+                    <button id="btFundClear" class="bt-search-clear hidden" type="button" aria-label="Clear search">×</button>
+                  </div>
+                  <div class="bt-picker-scopes" id="btPickerScope" role="tablist" aria-label="Fund list scope">
+                    <button type="button" class="bt-scope-btn active" data-scope="all" role="tab" aria-selected="true">All Funds</button>
+                    <button type="button" class="bt-scope-btn" data-scope="watchlist" role="tab" aria-selected="false">★ Watchlist <span id="btScopeWatchCount" class="bt-scope-cnt">0</span></button>
+                    <button type="button" class="bt-scope-btn" data-scope="recent" role="tab" aria-selected="false">Recent <span id="btScopeRecentCount" class="bt-scope-cnt">0</span></button>
+                  </div>
+                  <div class="bt-picker-cats" id="btPickerCats" role="group" aria-label="Filter by category"></div>
+                </div>
+
+                <div id="btPickerList" class="bt-picker-list" role="listbox" aria-label="Matching mutual funds"></div>
+
+                <div class="bt-picker-foot" aria-hidden="true">
+                  <span><kbd class="kbd-hint">↑</kbd> <kbd class="kbd-hint">↓</kbd> Navigate</span>
+                  <span><kbd class="kbd-hint">↵</kbd> Select</span>
+                  <span><kbd class="kbd-hint">Esc</kbd> Close</span>
+                </div>
+              </div>
+
+              <!-- Visually hidden native select preserved for state & deep-link compatibility -->
+              <select id="btFundSelect" class="bt-native-select-sr" tabindex="-1" aria-hidden="true" aria-label="Mutual fund scheme"></select>
             </div>
           </div>
           <div class="field">
@@ -1643,7 +1689,7 @@
 
   <script src="engine.js?v=20261216a"></script>
   <script src="charts.js?v=20261228c"></script>
-  <script src="app.js?v=20261228d"></script>
+  <script src="app.js?v=20261231a"></script>
 <!--
   Drop-in Static Methodology & Tax Guide for invest.chakrabortty.in (repo: risovc/fundscope-india)
   Paste directly in raw index.html BELOW the main app container (outside modals/tabs)
